@@ -1253,32 +1253,142 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
    except:
        pass
 
-@tree.command(name="ask", description="Yapay zekaya soru sorarsın.")
-@app_commands.describe(soru="Sorulacak soru")
-async def ask(interaction: discord.Interaction, soru: str):
-    await interaction.response.defer()
+
+# ================= GELISTIRILMIS YAPAY ZEKA SORU SISTEMI =================
+# Discord slash komutundaki metin alanlari platform tarafindan sinirlidir.
+# Uzun metinler icin .txt/.md/.py/.json dosyasi eklenebilir.
+ASK_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
+ASK_MAX_TEXT = 100_000
+ASK_HISTORY_TURNS = 8
+_ask_history = {}
+_ask_locks = {}
+_ask_system_prompt = (
+    "Sen bu Discord sunucusunun yardimci yapay zeka asistanisin. "
+    "Turkce veya kullanicinin kullandigi dilde cevap ver. "
+    "Net, dogru, saygili ve guvenli ol. Bilmedigin bilgiyi uydurma; "
+    "belirsizligi acikca belirt. Kod sorularinda calisir ornek ve gerekli "
+    "aciklamayi ver. Discord mesaj sinirina uygun bolunebilecek cevaplar yaz."
+)
+
+def _ask_parcalara_bol(metin, limit=1900):
+    """Metni kelime/satir sinirlarini mumkun oldugunca koruyarak boler."""
+    metin = str(metin or "").strip()
+    if not metin:
+        return ["Model bos cevap dondurdu."]
+    parcalar = []
+    while len(metin) > limit:
+        kesim = metin.rfind("\n", 0, limit)
+        if kesim < limit // 2:
+            kesim = metin.rfind(" ", 0, limit)
+        if kesim < limit // 2:
+            kesim = limit
+        parcalar.append(metin[:kesim].rstrip())
+        metin = metin[kesim:].lstrip()
+    if metin:
+        parcalar.append(metin)
+    return parcalar
+
+async def _ask_groq_istegi(messages):
+    if not groq_client:
+        raise RuntimeError("GROQ_API_KEY ayarlanmamis. Render/GitHub ortam degiskenlerine ekle.")
+    def _istek():
+        return groq_client.chat.completions.create(
+            model=ASK_MODEL,
+            messages=messages,
+            temperature=0.65,
+            max_tokens=4096,
+        )
+    return await asyncio.to_thread(_istek)
+
+@tree.command(name="ask", description="Yapay zekaya soru sor. Uzun metin icin dosya ekle.")
+@app_commands.describe(
+    soru="Kisa sorun (en fazla 4000 karakter); uzun metin icin dosya ekle",
+    dosya="Istege bagli .txt, .md, .py veya .json dosyasi"
+)
+async def ask(interaction: discord.Interaction, soru: str = None,
+              dosya: discord.Attachment = None):
+    await interaction.response.defer(thinking=True)
     try:
-        if not groq_client:
-            await interaction.followup.send("Groq API anahtarı bulunamadı!")
+        icerik = (soru or "").strip()
+        if len(icerik) > 4000:
+            await interaction.followup.send(
+                "Slash komutundaki soru alani en fazla 4000 karakter. Daha uzun soruyu .txt/.md/.py/.json dosyasi olarak ekle.",
+                ephemeral=True
+            )
+            return
+        if dosya:
+            uzanti = os.path.splitext(dosya.filename.lower())[1]
+            if uzanti not in {".txt", ".md", ".py", ".json", ".csv", ".log"}:
+                await interaction.followup.send(
+                    "Desteklenen dosyalar: .txt, .md, .py, .json, .csv ve .log.",
+                    ephemeral=True
+                )
+                return
+            if dosya.size > ASK_MAX_TEXT:
+                await interaction.followup.send("Dosya en fazla 100 KB olabilir.", ephemeral=True)
+                return
+            ham = await dosya.read()
+            try:
+                dosya_metni = ham.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                dosya_metni = ham.decode("utf-8", errors="replace")
+            icerik = (icerik + "\n\nEkli dosya (" + dosya.filename + "):\n" + dosya_metni).strip()
+
+        if not icerik:
+            await interaction.followup.send(
+                "Bir soru yaz veya incelenecek bir metin dosyasi ekle.",
+                ephemeral=True
+            )
+            return
+        if len(icerik) > ASK_MAX_TEXT:
+            await interaction.followup.send(
+                "Soru ve dosyanin toplam metni 100.000 karakteri gecemez.",
+                ephemeral=True
+            )
             return
 
-        chat_completion = groq_client.chat.completions.create(
-            model="openai/gpt-oss-20b",
-            messages=[
-                {
-                    "role": "system",
-                    "content": "Sen kibar, tarafsız, net ve profesyonel bir Discord asistanısın. Aşırı samimi hitaplar kullanma, küfür etme, doğrudan ve anlaşılır cevaplar ver."
-                },
-                {"role": "user", "content": soru},
-            ],
-        )
-        response_text = chat_completion.choices[0].message.content
-        if len(response_text) > 2000:
-            response_text = response_text[:1997] + "\n..."
-        await interaction.followup.send(response_text)
+        anahtar = (interaction.guild_id or 0, interaction.user.id)
+        kilit = _ask_locks.setdefault(anahtar, asyncio.Lock())
+        async with kilit:
+            onceki = _ask_history.get(anahtar, [])
+            mesajlar = [{"role": "system", "content": _ask_system_prompt}]
+            mesajlar.extend(onceki[-(ASK_HISTORY_TURNS * 2):])
+            mesajlar.append({"role": "user", "content": icerik})
+            sonuc = await _ask_groq_istegi(mesajlar)
+            cevap = sonuc.choices[0].message.content or ""
+            if not cevap.strip():
+                cevap = "Bu istege bos cevap geldi. Soruyu farkli sekilde yazmayi dene."
+
+            # Yalniz basarili konusmalar hafizada tutulur; RAM'de gecicidir.
+            yeni_gecmis = onceki[-(ASK_HISTORY_TURNS * 2):] + [
+                {"role": "user", "content": icerik},
+                {"role": "assistant", "content": cevap[:16000]},
+            ]
+            _ask_history[anahtar] = yeni_gecmis
+
+        bolumler = _ask_parcalara_bol(cevap)
+        for index, parca in enumerate(bolumler):
+            baslik = f"**Yapay zeka cevabi ({index + 1}/{len(bolumler)})**\n" if len(bolumler) > 1 else ""
+            await interaction.followup.send(
+                baslik + parca,
+                allowed_mentions=discord.AllowedMentions.none()
+            )
     except Exception as e:
-        print(f"/ask hatası: {e}")
-        await interaction.followup.send(f"Bir hata oluştu: {e}")
+        print(f"/ask hatasi: {type(e).__name__}: {e}")
+        await interaction.followup.send(
+            "Yapay zeka istegi tamamlanamadi. API anahtarini, model adini ve Groq limitlerini kontrol et. "
+            f"Hata turu: `{type(e).__name__}`",
+            ephemeral=True
+        )
+
+@tree.command(name="asktemizle", description="Yapay zeka ile olan soru-cevap gecmisini temizler.")
+async def asktemizle(interaction: discord.Interaction):
+    anahtar = (interaction.guild_id or 0, interaction.user.id)
+    _ask_history.pop(anahtar, None)
+    await interaction.response.send_message(
+        "Bu sunucudaki soru-cevap gecmisin temizlendi.",
+        ephemeral=True
+    )
 
 @tree.command(name="seviye", description="Seviyeni, XP'ni ve mesaj sayını gösterir.")
 @app_commands.describe(kullanici="Seviyesini görmek istediğin kişi (boş bırakırsan kendini gösterir)")
@@ -2460,6 +2570,242 @@ async def cekilisler(interaction: discord.Interaction):
         print(f"/cekilisler hatası: {e}")
         await interaction.followup.send(f"Hata: `{e}`", ephemeral=True)
        
+
+# ================= EKSTRA SUNUCU VE EGLENCE KOMUTLARI =================
+
+@tree.command(name="ping", description="Botun gecikmesini ve Discord API pingini gosterir.")
+async def ping(interaction: discord.Interaction):
+    gecikme = round(client.latency * 1000)
+    await interaction.response.send_message(
+        f"🏓 Pong! Bot gecikmesi: **{gecikme} ms**",
+        ephemeral=True
+    )
+
+@tree.command(name="avatar", description="Bir kullanicinin profil fotografini buyuk boyutta gosterir.")
+@app_commands.describe(kullanici="Fotografini gormek istedigin kisi")
+async def avatar(interaction: discord.Interaction, kullanici: discord.Member = None):
+    kisi = kullanici or interaction.user
+    embed = discord.Embed(title=f"{kisi.display_name} - Avatar", color=discord.Color.blurple())
+    embed.set_image(url=kisi.display_avatar.url)
+    embed.add_field(name="PNG", value=f"[Ac]({kisi.display_avatar.with_format('png').url})")
+    await interaction.response.send_message(embed=embed)
+
+@tree.command(name="kullanici", description="Kullanici hakkinda temel bilgileri gosterir.")
+@app_commands.describe(kullanici="Bilgilerini gormek istedigin kisi")
+async def kullanici(interaction: discord.Interaction, kullanici: discord.Member = None):
+    kisi = kullanici or interaction.user
+    embed = discord.Embed(title=f"👤 {kisi}", color=discord.Color.blurple())
+    embed.set_thumbnail(url=kisi.display_avatar.url)
+    embed.add_field(name="Kullanici ID", value=f"`{kisi.id}`", inline=True)
+    embed.add_field(name="Hesap olusturma", value=discord.utils.format_dt(kisi.created_at, "D"), inline=True)
+    if isinstance(kisi, discord.Member):
+        embed.add_field(name="Sunucuya katilma", value=discord.utils.format_dt(kisi.joined_at, "R") if kisi.joined_at else "Bilinmiyor", inline=True)
+        roller = [r.mention for r in kisi.roles if r.name != "@everyone"]
+        embed.add_field(name=f"Roller ({len(roller)})", value=", ".join(roller[:15]) or "Rol yok", inline=False)
+        embed.add_field(name="En ust rol", value=kisi.top_role.mention, inline=True)
+    await interaction.response.send_message(embed=embed)
+
+@tree.command(name="sunucu", description="Sunucunun istatistiklerini ve temel bilgilerini gosterir.")
+async def sunucu(interaction: discord.Interaction):
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message("Bu komut sunucu icinde kullanilabilir.", ephemeral=True)
+        return
+    embed = discord.Embed(title=f"🏠 {guild.name}", color=discord.Color.blurple())
+    if guild.icon:
+        embed.set_thumbnail(url=guild.icon.url)
+    embed.add_field(name="Sunucu ID", value=f"`{guild.id}`", inline=True)
+    embed.add_field(name="Uyeler", value=str(guild.member_count or 0), inline=True)
+    embed.add_field(name="Roller", value=str(len(guild.roles)), inline=True)
+    embed.add_field(name="Metin kanallari", value=str(len(guild.text_channels)), inline=True)
+    embed.add_field(name="Ses kanallari", value=str(len(guild.voice_channels)), inline=True)
+    embed.add_field(name="Olusturulma", value=discord.utils.format_dt(guild.created_at, "D"), inline=True)
+    embed.add_field(name="Sahip", value=f"<@{guild.owner_id}>", inline=True)
+    await interaction.response.send_message(embed=embed)
+
+@tree.command(name="kanalbilgi", description="Bulundugun kanal hakkinda bilgi verir.")
+async def kanalbilgi(interaction: discord.Interaction):
+    kanal = interaction.channel
+    embed = discord.Embed(title=f"📌 {getattr(kanal, 'name', 'Kanal')}", color=discord.Color.blurple())
+    embed.add_field(name="Kanal ID", value=f"`{kanal.id}`", inline=True)
+    embed.add_field(name="Tur", value=str(getattr(kanal, "type", "Bilinmiyor")), inline=True)
+    if hasattr(kanal, "created_at"):
+        embed.add_field(name="Olusturulma", value=discord.utils.format_dt(kanal.created_at, "D"), inline=True)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+@tree.command(name="rolbilgi", description="Bir rolun bilgilerini gosterir.")
+@app_commands.describe(rol="Bilgilerini gormek istedigin rol")
+async def rolbilgi(interaction: discord.Interaction, rol: discord.Role):
+    embed = discord.Embed(title=f"🎭 {rol.name}", color=rol.color)
+    embed.add_field(name="Rol ID", value=f"`{rol.id}`", inline=True)
+    embed.add_field(name="Uye sayisi", value=str(len(rol.members)), inline=True)
+    embed.add_field(name="Olusturulma", value=discord.utils.format_dt(rol.created_at, "D"), inline=True)
+    embed.add_field(name="Mention", value=rol.mention, inline=True)
+    embed.add_field(name="Renk", value=str(rol.color), inline=True)
+    embed.add_field(name="Entegrasyon rolu", value="Evet" if rol.managed else "Hayir", inline=True)
+    await interaction.response.send_message(embed=embed)
+
+@tree.command(name="zar", description="Belirttigin aralikta rastgele sayi atar.")
+@app_commands.describe(minimum="En kucuk sayi", maksimum="En buyuk sayi")
+async def zar(interaction: discord.Interaction,
+              minimum: app_commands.Range[int, 1, 1_000_000] = 1,
+              maksimum: app_commands.Range[int, 1, 1_000_000] = 6):
+    if minimum > maksimum:
+        await interaction.response.send_message("Minimum, maksimumdan buyuk olamaz.", ephemeral=True)
+        return
+    sonuc = random.randint(minimum, maksimum)
+    await interaction.response.send_message(f"🎲 {interaction.user.mention} zar atti: **{sonuc}**")
+
+@tree.command(name="yazitura2", description="Yazi veya tura sonucunu rastgele belirler.")
+async def yazitura2(interaction: discord.Interaction):
+    await interaction.response.send_message(f"🪙 Sonuc: **{random.choice(['Yazi', 'Tura'])}**")
+
+@tree.command(name="sec", description="Verdigin seceneklerden birini rastgele secer.")
+@app_commands.describe(secenekler="Secenekleri virgul ile ayir (orn: pizza, burger, makarna)")
+async def sec(interaction: discord.Interaction, secenekler: str):
+    liste = [x.strip() for x in secenekler.split(",") if x.strip()]
+    if len(liste) < 2:
+        await interaction.response.send_message("En az iki secenek yazmalisin.", ephemeral=True)
+        return
+    if len(liste) > 25:
+        await interaction.response.send_message("En fazla 25 secenek girebilirsin.", ephemeral=True)
+        return
+    await interaction.response.send_message(f"🎯 Secimim: **{random.choice(liste)}**")
+
+class AnketView(discord.ui.View):
+    def __init__(self, soru, secenekler, sahibi_id):
+        super().__init__(timeout=86400)
+        self.soru = soru
+        self.secenekler = secenekler
+        self.sahibi_id = sahibi_id
+        self.oylar = {}
+        self.mesaj = None
+        for i, secenek in enumerate(secenekler):
+            btn = discord.ui.Button(
+                label=secenek[:80],
+                style=discord.ButtonStyle.primary,
+                custom_id=f"anket_{id(self)}_{i}"
+            )
+            async def callback(interaction, index=i):
+                self.oylar[interaction.user.id] = index
+                await interaction.response.edit_message(embed=self.embed_olustur(), view=self)
+            btn.callback = callback
+            self.add_item(btn)
+
+    def embed_olustur(self):
+        embed = discord.Embed(title=f"📊 {self.soru}", color=discord.Color.blurple())
+        toplam = len(self.oylar)
+        for i, secenek in enumerate(self.secenekler):
+            sayi = sum(1 for oy in self.oylar.values() if oy == i)
+            oran = (sayi / toplam * 100) if toplam else 0
+            cubuk = "🟦" * int(oran // 10) + "⬜" * (10 - int(oran // 10))
+            embed.add_field(name=secenek, value=f"{cubuk} **{sayi} oy** ({oran:.1f}%)", inline=False)
+        embed.set_footer(text=f"Toplam {toplam} oy • Butona tekrar basarak oyun degistirebilirsin")
+        return embed
+
+@tree.command(name="anket", description="Butonlarla oylanabilen bir anket olusturur.")
+@app_commands.describe(soru="Anket sorusu", secenekler="Secenekleri | karakteriyle ayir")
+async def anket(interaction: discord.Interaction, soru: str, secenekler: str):
+    liste = [x.strip() for x in secenekler.split("|") if x.strip()]
+    if len(soru) > 220 or len(liste) < 2 or len(liste) > 5 or any(len(x) > 80 for x in liste):
+        await interaction.response.send_message(
+            "Soru en fazla 220 karakter; 2-5 secenek ve her secenek en fazla 80 karakter olmali.",
+            ephemeral=True
+        )
+        return
+    view = AnketView(soru, liste, interaction.user.id)
+    await interaction.response.send_message(embed=view.embed_olustur(), view=view)
+
+@tree.command(name="hatirlat", description="Belirttigin sure sonra sana hatirlatma gonderir.")
+@app_commands.describe(dakika="Hatirlatma suresi (1-10080 dakika)", mesaj="Hatirlatma metni")
+async def hatirlat(interaction: discord.Interaction,
+                   dakika: app_commands.Range[int, 1, 10080], mesaj: str):
+    if len(mesaj) > 1000:
+        await interaction.response.send_message("Hatirlatma metni 1000 karakteri gecemez.", ephemeral=True)
+        return
+    await interaction.response.send_message(
+        f"⏰ {dakika} dakika sonra hatirlatacagim. Bot yeniden baslatilirsa bu hatirlatma kaybolur.",
+        ephemeral=True
+    )
+    async def zamanla():
+        await asyncio.sleep(dakika * 60)
+        try:
+            await interaction.user.send(f"⏰ Hatirlatma: {mesaj}")
+        except discord.Forbidden:
+            kanal = interaction.channel
+            if kanal:
+                await kanal.send(f"{interaction.user.mention} ⏰ Hatirlatma: {mesaj}",
+                                 allowed_mentions=discord.AllowedMentions(users=True))
+    asyncio.create_task(zamanla())
+
+def _guvenli_hesapla(ifade):
+    """Yalnizca temel aritmetik AST dugumlerine izin verir; eval kullanmaz."""
+    import ast
+    import operator
+    islemler = {
+        ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+        ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+        ast.Mod: operator.mod, ast.Pow: operator.pow,
+        ast.USub: operator.neg, ast.UAdd: operator.pos,
+    }
+    def hesap(node):
+        if isinstance(node, ast.Expression):
+            return hesap(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in islemler:
+            sol, sag = hesap(node.left), hesap(node.right)
+            if isinstance(node.op, ast.Pow) and abs(sag) > 10:
+                raise ValueError("Us en fazla 10 olabilir.")
+            sonuc = islemler[type(node.op)](sol, sag)
+            if abs(sonuc) > 10**15:
+                raise ValueError("Sonuc cok buyuk.")
+            return sonuc
+        if isinstance(node, ast.UnaryOp) and type(node.op) in islemler:
+            return islemler[type(node.op)](hesap(node.operand))
+        raise ValueError("Yalnizca sayilar ve + - * / // % ** parantezleri kullanilabilir.")
+    if len(ifade) > 100:
+        raise ValueError("Islem en fazla 100 karakter olabilir.")
+    return hesap(ast.parse(ifade, mode="eval"))
+
+@tree.command(name="hesapla", description="Guvenli matematik islemi yapar.")
+@app_commands.describe(islem="Ornek: (25 * 4) / 2 + 10")
+async def hesapla(interaction: discord.Interaction, islem: str):
+    try:
+        sonuc = _guvenli_hesapla(islem)
+        await interaction.response.send_message(f"🧮 `{islem}` = **{sonuc:,}**")
+    except Exception as e:
+        await interaction.response.send_message(f"Islem yapilamadi: {e}", ephemeral=True)
+
+@tree.command(name="metinbilgi", description="Bir metnin karakter, kelime ve satir sayisini hesaplar.")
+@app_commands.describe(metin="Analiz edilecek metin")
+async def metinbilgi(interaction: discord.Interaction, metin: str):
+    kelimeler = len(metin.split())
+    satirlar = len(metin.splitlines()) or 1
+    embed = discord.Embed(title="📝 Metin istatistikleri", color=discord.Color.blurple())
+    embed.add_field(name="Karakter", value=f"{len(metin):,}", inline=True)
+    embed.add_field(name="Kelime", value=f"{kelimeler:,}", inline=True)
+    embed.add_field(name="Satir", value=f"{satirlar:,}", inline=True)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+@tree.command(name="yardimdetay", description="Bot komutlarini kategorilere gore listeler.")
+async def yardimdetay(interaction: discord.Interaction):
+    komutlar = sorted(tree.get_commands(), key=lambda c: c.name)
+    gruplar = {
+        "Profil ve istatistik": ["/seviye", "/sıralama", "/kart", "/ses", "/sesiralama", "/avatar", "/kullanici", "/sunucu"],
+        "Ekonomi ve oyun": ["/bal", "/daily", "/work", "/pay", "/zenginler", "/market", "/envanter", "/slot", "/tkm", "/tahmin"],
+        "Yapay zeka": ["/ask", "/asktemizle"],
+        "Eglence ve araclar": ["/zar", "/sec", "/anket", "/hatirlat", "/hesapla", "/metinbilgi"],
+        "Cekilis": ["/cekilis", "/cekilisler", "/cekilisbitir"],
+        "Genel": ["/ping", "/kanalbilgi", "/rolbilgi", "/help"],
+    }
+    embed = discord.Embed(title="📚 Komut rehberi", color=discord.Color.blurple())
+    for baslik, liste in gruplar.items():
+        embed.add_field(name=baslik, value=" • ".join(liste), inline=False)
+    embed.set_footer(text=f"Kayitli slash komut sayisi: {len(komutlar)}")
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
 keep_alive()
 
 if __name__ == "__main__":
