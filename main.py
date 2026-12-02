@@ -2806,6 +2806,348 @@ async def yardimdetay(interaction: discord.Interaction):
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
+import hashlib
+
+
+# =====================================================================
+# GENISLETILMIS KOMUT PAKETI
+# Not: Discord slash komut secenekleri kendi platform limitlerine tabidir.
+# Uzun metin gereken komutlarda dosya yukleme secenegi kullanilir.
+# =====================================================================
+
+import re
+import math
+from datetime import datetime, timezone, timedelta
+
+DISCORD_MESAJ_LIMITI = 1900
+
+async def uzun_mesaj_gonder(interaction, metin, *, ephemeral=False, baslik=None):
+    """Discord 2000 karakter sinirina takilmadan uzun metni birden cok mesaja yollar."""
+    metin = str(metin or "").strip() or "Gonderilecek metin bos."
+    parcalar = _ask_parcalara_bol(metin, DISCORD_MESAJ_LIMITI)
+    for i, parca in enumerate(parcalar):
+        etiket = f"**{baslik} ({i+1}/{len(parcalar)})**\n" if baslik and len(parcalar) > 1 else (f"**{baslik}**\n" if baslik else "")
+        if i == 0 and not interaction.response.is_done():
+            await interaction.response.send_message(
+                etiket + parca, ephemeral=ephemeral,
+                allowed_mentions=discord.AllowedMentions.none()
+            )
+        else:
+            await interaction.followup.send(
+                etiket + parca, ephemeral=ephemeral,
+                allowed_mentions=discord.AllowedMentions.none()
+            )
+
+def _dosya_metni_oku(attachment, max_bytes=150_000):
+    """Bu fonksiyon async komutlardan await attachment.read() sonrasinda kullanilmaz."""
+    return None
+
+async def _ek_dosya_metni(attachment, izinli=None, max_bytes=150_000):
+    if attachment is None:
+        return ""
+    if attachment.size > max_bytes:
+        raise ValueError(f"Dosya en fazla {max_bytes // 1000} KB olabilir.")
+    ext = os.path.splitext(attachment.filename.lower())[1]
+    izinli = izinli or {".txt", ".md", ".py", ".json", ".csv", ".log"}
+    if ext not in izinli:
+        raise ValueError("Desteklenmeyen dosya uzantisi.")
+    raw = await attachment.read()
+    return raw.decode("utf-8-sig", errors="replace")
+
+async def _ai_tek_istek(interaction, talimat, metin, baslik="Yapay zeka"):
+    await interaction.response.defer(thinking=True)
+    try:
+        if not groq_client:
+            await interaction.followup.send("GROQ_API_KEY ortam degiskeni ayarlanmamis.", ephemeral=True)
+            return
+        if len(metin) > ASK_MAX_TEXT:
+            await interaction.followup.send("Metin 100.000 karakter sinirini asiyor.", ephemeral=True)
+            return
+        result = await _ask_groq_istegi([
+            {"role": "system", "content": _ask_system_prompt + "\n" + talimat},
+            {"role": "user", "content": metin}
+        ])
+        await uzun_mesaj_gonder(interaction, result.choices[0].message.content or "Bos cevap.", baslik=baslik)
+    except Exception as exc:
+        print(f"AI komutu hatasi: {type(exc).__name__}: {exc}")
+        await interaction.followup.send(
+            f"AI istegi tamamlanamadi ({type(exc).__name__}). API/model limitlerini kontrol et.",
+            ephemeral=True
+        )
+
+@tree.command(name="ozet", description="Uzun bir metni veya yuklenen dosyayi ozetler.")
+@app_commands.describe(metin="Ozetlenecek metin (kisa)", dosya="Uzun metin icin TXT/MD/PDF olmayan metin dosyasi")
+async def ozet(interaction: discord.Interaction, metin: str = None, dosya: discord.Attachment = None):
+    try:
+        icerik = (metin or "").strip()
+        if dosya:
+            icerik += "\n\n" + await _ek_dosya_metni(dosya)
+        if not icerik:
+            await interaction.response.send_message("Metin yaz veya dosya ekle.", ephemeral=True)
+            return
+        await _ai_tek_istek(interaction, "Asagidaki metni ana fikirleri, onemli ayrintilari ve sonucu koruyarak Turkce ozetle.", icerik, "Ozet")
+    except Exception as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+
+@tree.command(name="cevir", description="Metni istedigin dile cevirir; uzun metin icin dosya ekle.")
+@app_commands.describe(hedef_dil="Ornek: Ingilizce, Azerbaycanca, Almanca", metin="Cevrilecek kisa metin", dosya="Uzun metin dosyasi")
+async def cevir(interaction: discord.Interaction, hedef_dil: str, metin: str = None, dosya: discord.Attachment = None):
+    try:
+        icerik = (metin or "").strip()
+        if dosya:
+            icerik += "\n\n" + await _ek_dosya_metni(dosya)
+        if not icerik:
+            await interaction.response.send_message("Metin veya dosya gerekli.", ephemeral=True)
+            return
+        await _ai_tek_istek(interaction, f"Asagidaki metni anlamini ve tonunu koruyarak {hedef_dil} diline cevir. Aciklama ekleme.", icerik, "Ceviri")
+    except Exception as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+
+@tree.command(name="kodincele", description="Kod dosyasini analiz eder, hata ve iyilestirme onerileri verir.")
+@app_commands.describe(dosya="PY/JS/TS/JSON/TXT kod dosyasi", soru="Ozellikle incelememi istedigin konu")
+async def kodincele(interaction: discord.Interaction, dosya: discord.Attachment, soru: str = "Genel kod incelemesi yap"):
+    try:
+        metin = await _ek_dosya_metni(dosya, {".py", ".js", ".ts", ".json", ".txt", ".java", ".html", ".css"}, 200_000)
+        await _ai_tek_istek(interaction, "Bir yazilim muhendisi gibi kodu incele. Kritik hatalari, guvenlik risklerini ve duzeltme onerilerini sirala. Kodun tamamini gereksiz yere yeniden yazma. Kullanici istegi: " + soru, metin, "Kod incelemesi")
+    except Exception as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+
+@tree.command(name="sorucevap", description="Yapay zekaya tek seferlik soru sorar; gecmis tutmaz.")
+@app_commands.describe(soru="Sorun")
+async def sorucevap(interaction: discord.Interaction, soru: str):
+    await _ai_tek_istek(interaction, "Kullanici sorusunu dogrudan ve anlasilir bicimde cevapla.", soru, "Cevap")
+
+@tree.command(name="rastgele", description="Belirtilen aralikta rastgele tam sayi uretir.")
+async def rastgele(interaction: discord.Interaction,
+                   minimum: app_commands.Range[int, -1_000_000_000, 1_000_000_000],
+                   maksimum: app_commands.Range[int, -1_000_000_000, 1_000_000_000]):
+    if minimum > maksimum:
+        await interaction.response.send_message("Minimum maksimumdan buyuk olamaz.", ephemeral=True)
+        return
+    await interaction.response.send_message(f"🎲 Sonuc: **{random.randint(minimum, maksimum)}**")
+
+@tree.command(name="yuzde", description="Bir sayinin yuzdesini hesaplar.")
+async def yuzde(interaction: discord.Interaction, sayi: float, oran: float):
+    if not math.isfinite(sayi) or not math.isfinite(oran) or abs(sayi) > 1e15 or abs(oran) > 1e6:
+        await interaction.response.send_message("Gecerli ve makul sayilar gir.", ephemeral=True)
+        return
+    await interaction.response.send_message(f"🧮 {sayi:g} sayisinin %{oran:g}'i: **{sayi * oran / 100:g}**")
+
+@tree.command(name="birim", description="Yaygin uzunluk, agirlik ve sicaklik birimlerini donusturur.")
+@app_commands.describe(deger="Donusturulecek deger", kaynak="m, km, cm, mm, kg, g, lb, c, f", hedef="Donusum hedefi")
+async def birim(interaction: discord.Interaction, deger: float, kaynak: str, hedef: str):
+    kaynak, hedef = kaynak.lower().strip(), hedef.lower().strip()
+    gruplar = {
+        "uzunluk": {"m": 1, "km": 1000, "cm": .01, "mm": .001, "mi": 1609.344, "ft": .3048},
+        "agirlik": {"kg": 1, "g": .001, "mg": .000001, "lb": .45359237},
+    }
+    sonuc = None
+    for grup in gruplar.values():
+        if kaynak in grup and hedef in grup:
+            sonuc = deger * grup[kaynak] / grup[hedef]
+            break
+    if kaynak == "c" and hedef == "f":
+        sonuc = deger * 9 / 5 + 32
+    elif kaynak == "f" and hedef == "c":
+        sonuc = (deger - 32) * 5 / 9
+    if sonuc is None or not math.isfinite(deger):
+        await interaction.response.send_message("Bu birim donusumu desteklenmiyor.", ephemeral=True)
+        return
+    await interaction.response.send_message(f"📐 **{deger:g} {kaynak} = {sonuc:.6g} {hedef}**")
+
+@tree.command(name="metinara", description="Sunucuda erisebildigin son mesajlarda kelime arar.")
+@app_commands.describe(aranan="Aranacak kelime veya ifade", adet="Taranacak mesaj sayisi (1-100)")
+async def metinara(interaction: discord.Interaction, aranan: str,
+                   adet: app_commands.Range[int, 1, 100] = 50):
+    if not interaction.channel or not hasattr(interaction.channel, "history"):
+        await interaction.response.send_message("Bu kanalda arama yapilamiyor.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    bulunan = []
+    try:
+        async for msg in interaction.channel.history(limit=adet):
+            if aranan.casefold() in msg.content.casefold():
+                temiz = msg.content.replace("```", "` ` `")
+                bulunan.append(f"• {msg.author.display_name}: {temiz[:180]} ([mesaj]({msg.jump_url}))")
+                if len(bulunan) >= 10:
+                    break
+        await interaction.followup.send(
+            ("Bulunan mesajlar:\n" + "\n".join(bulunan)) if bulunan else "Eslesen mesaj bulunamadi.",
+            ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
+    except discord.Forbidden:
+        await interaction.followup.send("Mesaj gecmisini okuma iznim yok.", ephemeral=True)
+
+@tree.command(name="kanallar", description="Sunucudaki metin ve ses kanallarini listeler.")
+async def kanallar(interaction: discord.Interaction):
+    if not interaction.guild:
+        await interaction.response.send_message("Sunucuda kullanilabilir.", ephemeral=True)
+        return
+    metinler = [f"#{c.name}" for c in interaction.guild.text_channels]
+    sesler = [f"🔊 {c.name}" for c in interaction.guild.voice_channels]
+    cikti = "**Metin kanallari**\n" + (", ".join(metinler) or "Yok")
+    cikti += "\n\n**Ses kanallari**\n" + (", ".join(sesler) or "Yok")
+    await uzun_mesaj_gonder(interaction, cikti, ephemeral=True, baslik="Kanal listesi")
+
+@tree.command(name="roller", description="Sunucudaki rolleri listeler.")
+async def roller(interaction: discord.Interaction):
+    if not interaction.guild:
+        await interaction.response.send_message("Sunucuda kullanilabilir.", ephemeral=True)
+        return
+    liste = [f"{r.mention} — {len(r.members)} uye" for r in reversed(interaction.guild.roles) if r.name != "@everyone"]
+    await uzun_mesaj_gonder(interaction, "\n".join(liste) or "Rol bulunamadi.", ephemeral=True, baslik="Sunucu rolleri")
+
+@tree.command(name="emojiler", description="Sunucunun ozel emojilerini listeler.")
+async def emojiler(interaction: discord.Interaction):
+    if not interaction.guild:
+        await interaction.response.send_message("Sunucuda kullanilabilir.", ephemeral=True)
+        return
+    liste = [f"{e} `:{e.name}:`" for e in interaction.guild.emojis]
+    await uzun_mesaj_gonder(interaction, "\n".join(liste) or "Ozel emoji yok.", ephemeral=True, baslik="Sunucu emojileri")
+
+@tree.command(name="uyesayisi", description="Sunucunun uye ve durum sayilarini gosterir.")
+async def uyesayisi(interaction: discord.Interaction):
+    g = interaction.guild
+    if not g:
+        await interaction.response.send_message("Sunucuda kullanilabilir.", ephemeral=True)
+        return
+    online = sum(1 for m in g.members if m.status != discord.Status.offline)
+    botlar = sum(1 for m in g.members if m.bot)
+    embed = discord.Embed(title=f"👥 {g.name} uye istatistikleri", color=discord.Color.blurple())
+    embed.add_field(name="Toplam uye", value=str(g.member_count or len(g.members)))
+    embed.add_field(name="Bot", value=str(botlar))
+    embed.add_field(name="Cevrimici (cache)", value=str(online))
+    embed.set_footer(text="Cevrimici sayisi Discord onbellek verisidir.")
+    await interaction.response.send_message(embed=embed)
+
+@tree.command(name="profil", description="Kendi veya secilen kullanicinin temel profilini gosterir.")
+async def profil(interaction: discord.Interaction, kullanici: discord.Member = None):
+    m = kullanici or interaction.user
+    e = discord.Embed(title=f"✨ {m.display_name}", color=discord.Color.blurple())
+    e.set_thumbnail(url=m.display_avatar.url)
+    e.description = f"{m.mention}\nHesap: {discord.utils.format_dt(m.created_at, 'R')}"
+    if isinstance(m, discord.Member):
+        e.add_field(name="Sunucuya katilis", value=discord.utils.format_dt(m.joined_at, "R") if m.joined_at else "Bilinmiyor")
+        e.add_field(name="En ust rol", value=m.top_role.mention)
+        e.add_field(name="Rol sayisi", value=str(max(0, len(m.roles)-1)))
+    await interaction.response.send_message(embed=e)
+
+@tree.command(name="ship", description="Iki kullanici arasinda eglenceli uyum puani uretir.")
+async def ship(interaction: discord.Interaction, kisi1: discord.Member, kisi2: discord.Member):
+    seed = f"{min(kisi1.id,kisi2.id)}:{max(kisi1.id,kisi2.id)}:{interaction.guild_id}"
+    puan = int(hashlib.sha256(seed.encode()).hexdigest()[:8], 16) % 101
+    cubuk = "💗" * (puan // 10) + "🤍" * (10 - puan // 10)
+    await interaction.response.send_message(f"💞 {kisi1.mention} × {kisi2.mention}\n{cubuk}\n**Eglence puani: %{puan}**")
+
+@tree.command(name="gununsozu", description="Rastgele kisa bir motivasyon sozu gosterir.")
+async def gununsozu(interaction: discord.Interaction):
+    sozler = [
+        "Kucuk adimlar da ilerlemedir.",
+        "Merak etmek ogrenmenin baslangicidir.",
+        "Bugun ogrendigin bir sey yarin isine yarayabilir.",
+        "Duzenli emek, zamanla buyuk sonuclar getirir.",
+        "Hata yapmak, gelisme surecinin bir parcasidir.",
+        "Baslamak, mukemmel zamani beklemekten iyidir."
+    ]
+    await interaction.response.send_message(f"💡 {random.choice(sozler)}")
+
+@tree.command(name="kullaniciid", description="Kullanici veya rol ID bilgisini gosterir.")
+async def kullaniciid(interaction: discord.Interaction, kullanici: discord.User = None):
+    kisi = kullanici or interaction.user
+    await interaction.response.send_message(f"`{kisi.id}`", ephemeral=True)
+
+@tree.command(name="zaman", description="UTC ve sunucu saatini gosterir.")
+async def zaman(interaction: discord.Interaction):
+    now = datetime.now(timezone.utc)
+    await interaction.response.send_message(
+        f"🕒 UTC: **{now.strftime('%d.%m.%Y %H:%M:%S')}**\n"
+        f"Unix: `{int(now.timestamp())}`\nDiscord: <t:{int(now.timestamp())}:F>"
+    )
+
+@tree.command(name="geri_sayim", description="Belirttigin saniyeden geri sayim baslatir.")
+async def geri_sayim(interaction: discord.Interaction, saniye: app_commands.Range[int, 3, 60]):
+    await interaction.response.send_message(f"⏳ Geri sayim basladi: **{saniye} saniye**")
+    for kalan in range(saniye-1, 0, -1):
+        await asyncio.sleep(1)
+        if kalan in {10, 5, 3, 2, 1}:
+            try:
+                await interaction.edit_original_response(content=f"⏳ **{kalan}** saniye kaldi!")
+            except discord.HTTPException:
+                break
+    try:
+        await interaction.edit_original_response(content="🔔 Sure doldu!")
+    except discord.HTTPException:
+        pass
+
+@tree.command(name="yazi", description="Metni bot araciligiyla gonderir (mentionler kapali).")
+@app_commands.describe(metin="Gonderilecek metin (uzun metin dosya olarak yuklenebilir)")
+async def yazi(interaction: discord.Interaction, metin: str):
+    if not interaction.user.guild_permissions.manage_messages:
+        await interaction.response.send_message("Bu komut icin Mesajlari Yonet izni gerekli.", ephemeral=True)
+        return
+    await uzun_mesaj_gonder(interaction, metin, baslik="Mesaj")
+
+@tree.command(name="oner", description="Bot gelistirmesi icin onerini gelistirici kanalina iletir.")
+@app_commands.describe(oneri="Onerin")
+async def oner(interaction: discord.Interaction, oneri: str):
+    hedef_id = os.environ.get("SUGGESTION_CHANNEL_ID")
+    if not hedef_id:
+        await interaction.response.send_message("SUGGESTION_CHANNEL_ID ayarlanmamis. Sunucu yoneticisi kanal ID'sini eklemeli.", ephemeral=True)
+        return
+    kanal = interaction.client.get_channel(int(hedef_id))
+    if kanal is None:
+        try:
+            kanal = await interaction.client.fetch_channel(int(hedef_id))
+        except Exception:
+            kanal = None
+    if kanal is None or not hasattr(kanal, "send"):
+        await interaction.response.send_message("Oneri kanali bulunamadi.", ephemeral=True)
+        return
+    embed = discord.Embed(title="💡 Yeni onerı", description=oneri[:4000], color=discord.Color.gold())
+    embed.set_footer(text=f"Gonderen: {interaction.user} • ID: {interaction.user.id}")
+    msg = await kanal.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    for emoji in ("👍", "👎"):
+        try:
+            await msg.add_reaction(emoji)
+        except discord.HTTPException:
+            pass
+    await interaction.response.send_message("Onerin iletildi, tesekkurler!", ephemeral=True)
+
+@tree.command(name="yazisay", description="Bir metindeki kelime ve karakter sayisini hesaplar.")
+async def yazisay(interaction: discord.Interaction, metin: str):
+    await interaction.response.send_message(
+        f"Karakter: **{len(metin)}**\nKelime: **{len(metin.split())}**\nSatir: **{len(metin.splitlines()) or 1}**",
+        ephemeral=True
+    )
+
+@tree.command(name="terscevir", description="Metni tersten yazar.")
+async def terscevir(interaction: discord.Interaction, metin: str):
+    await uzun_mesaj_gonder(interaction, metin[::-1], ephemeral=True, baslik="Ters metin")
+
+@tree.command(name="buyukharf", description="Metni buyuk harfe donusturur.")
+async def buyukharf(interaction: discord.Interaction, metin: str):
+    await uzun_mesaj_gonder(interaction, metin.upper(), ephemeral=True)
+
+@tree.command(name="kucukharf", description="Metni kucuk harfe donusturur.")
+async def kucukharf(interaction: discord.Interaction, metin: str):
+    await uzun_mesaj_gonder(interaction, metin.lower(), ephemeral=True)
+
+@tree.command(name="emojiara", description="Unicode emoji adiyla ilgili hizli arama yapar.")
+async def emojiara(interaction: discord.Interaction, kelime: str):
+    havuz = {
+        "mutlu": "😀 😁 😄 😊 🙂 🥳",
+        "uzgun": "😔 😢 🙁 😞",
+        "kalp": "❤️ 🧡 💛 💚 💙 💜 🖤 🤍",
+        "oyun": "🎮 🕹️ 🏆 🎲",
+        "hayvan": "🐶 🐱 🐼 🦊 🐸 🐵",
+        "yemek": "🍕 🍔 🍟 🍓 🍰 🍩",
+        "hava": "☀️ 🌤️ 🌧️ ⛈️ ❄️ 🌈",
+        "spor": "⚽ 🏀 🏐 🎾 🏓 🏆"
+    }
+    eslesen = [v for k,v in havuz.items() if kelime.casefold() in k or k in kelime.casefold()]
+    await interaction.response.send_message(eslesen[0] if eslesen else "Eslesen emoji kategorisi yok.", ephemeral=True)
+
+
 keep_alive()
 
 if __name__ == "__main__":
