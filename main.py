@@ -1288,7 +1288,7 @@ def _ask_parcalara_bol(metin, limit=1900):
         parcalar.append(metin)
     return parcalar
 
-async def _ask_groq_istegi(messages):
+async def _ask_groq_istegi(messages, max_tokens=4096):
     if not groq_client:
         raise RuntimeError("GROQ_API_KEY ayarlanmamis. Render/GitHub ortam degiskenlerine ekle.")
     def _istek():
@@ -1296,9 +1296,50 @@ async def _ask_groq_istegi(messages):
             model=ASK_MODEL,
             messages=messages,
             temperature=0.65,
-            max_tokens=4096,
+            max_tokens=max_tokens,
         )
     return await asyncio.to_thread(_istek)
+
+
+async def _ask_groq_uzun_cevap(messages, max_devam=7):
+    """Model cevabi token limitinde kesilirse yeni isteklerle kaldigi yerden devam eder."""
+    tum_cevaplar = []
+    istek_mesajlari = list(messages)
+    for tur in range(max_devam + 1):
+        sonuc = await _ask_groq_istegi(istek_mesajlari, max_tokens=4096)
+        secim = sonuc.choices[0]
+        parca = (secim.message.content or "").strip()
+        if parca:
+            tum_cevaplar.append(parca)
+        bitis = getattr(secim, "finish_reason", None)
+        # Normal bitis: stop. "length" ise model token sinirinda durmustur.
+        if bitis != "length" or tur >= max_devam:
+            break
+        istek_mesajlari = istek_mesajlari + [
+            {"role": "assistant", "content": parca},
+            {"role": "user", "content": (
+                "Onceki cevabin token sinirina ulasti ve yarim kaldi. "
+                "Ayni cevaba kaldigin yerden devam et. Onceki kisimlari tekrar etme, "
+                "ozeti kisaltma veya 'devam etmemi ister misin' diye sorma. "
+                "Basliklari, madde isaretlerini ve kod bloklarini mumkun oldugunca koru."
+            )}
+        ]
+    return "\n\n".join(tum_cevaplar).strip() or "Model bos cevap dondurdu."
+
+
+async def _ask_embed_gonder(interaction, metin, baslik="Yapay zeka cevabi"):
+    """Uzun cevabi mavi kenarli Discord embed'leri halinde parcalayarak gonderir."""
+    parcalar = _ask_parcalara_bol(metin, 3900)
+    for index, parca in enumerate(parcalar):
+        embed = discord.Embed(
+            title=f"{baslik} ({index + 1}/{len(parcalar)})" if len(parcalar) > 1 else baslik,
+            description=parca,
+            color=discord.Color.blurple()
+        )
+        await interaction.followup.send(
+            embed=embed,
+            allowed_mentions=discord.AllowedMentions.none()
+        )
 
 @tree.command(name="ask", description="Yapay zekaya soru sor. Uzun metin icin dosya ekle.")
 @app_commands.describe(
@@ -1354,8 +1395,7 @@ async def ask(interaction: discord.Interaction, soru: str = None,
             mesajlar = [{"role": "system", "content": _ask_system_prompt}]
             mesajlar.extend(onceki[-(ASK_HISTORY_TURNS * 2):])
             mesajlar.append({"role": "user", "content": icerik})
-            sonuc = await _ask_groq_istegi(mesajlar)
-            cevap = sonuc.choices[0].message.content or ""
+            cevap = await _ask_groq_uzun_cevap(mesajlar)
             if not cevap.strip():
                 cevap = "Bu istege bos cevap geldi. Soruyu farkli sekilde yazmayi dene."
 
@@ -2863,11 +2903,11 @@ async def _ai_tek_istek(interaction, talimat, metin, baslik="Yapay zeka"):
         if len(metin) > ASK_MAX_TEXT:
             await interaction.followup.send("Metin 100.000 karakter sinirini asiyor.", ephemeral=True)
             return
-        result = await _ask_groq_istegi([
+        result = await _ask_groq_uzun_cevap([
             {"role": "system", "content": _ask_system_prompt + "\n" + talimat},
             {"role": "user", "content": metin}
         ])
-        await uzun_mesaj_gonder(interaction, result.choices[0].message.content or "Bos cevap.", baslik=baslik)
+        await _ask_embed_gonder(interaction, result, baslik=baslik)
     except Exception as exc:
         print(f"AI komutu hatasi: {type(exc).__name__}: {exc}")
         await interaction.followup.send(
