@@ -3490,7 +3490,18 @@ def register_achievement_commands(tree,client,db):
         except Exception as exc:
             print("Activity message event:",type(exc).__name__,str(exc))
 
-    client.add_listener(on_message,"on_message")
+    # discord.Client sinifinda add_listener() metodu yoktur (bu metod commands.Bot'a aittir).
+    # Var olan on_message olayini koruyup aktivite kaydini ayni olay akisina ekle.
+    _previous_on_message = getattr(client, "on_message", None)
+    if _previous_on_message is None:
+        client.event(on_message)
+    else:
+        async def _combined_on_message(message):
+            try:
+                await _previous_on_message(message)
+            finally:
+                await on_message(message)
+        client.event(_combined_on_message)
     return True
 
 
