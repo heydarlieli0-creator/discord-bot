@@ -9499,7 +9499,7 @@ def register_personal_hub(tree, client, db_cursor):
             )
         await interaction.response.send_message(f"🛒 **{title}** satın alındı. Kalan bakiye: {_money(balance[0])}", ephemeral=True)
 
-    @tree.command(name="envanter", description="Satın aldığın sunucu ürünlerini listeler.")
+    @tree.command(name="sunucuenvanter", description="Satın aldığın sunucu ürünlerini listeler.")
     async def envanter(interaction: discord.Interaction, uye: discord.Member = None):
         if not interaction.guild:
             return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
