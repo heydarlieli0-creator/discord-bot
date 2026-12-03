@@ -3188,6 +3188,124 @@ async def emojiara(interaction: discord.Interaction, kelime: str):
     await interaction.response.send_message(eslesen[0] if eslesen else "Eslesen emoji kategorisi yok.", ephemeral=True)
 
 
+# ================= MODULAR COMMUNITY FEATURE SUITE =================
+from achievement_features import register_achievement_commands
+from personal_hub import register_personal_hub
+from community_events import register_community_events
+from member_tools import register_member_tools
+from game_center import register_game_center
+from server_insights import register_server_insights
+from member_collection import register_member_collection
+from custom_roles import register_custom_roles
+from server_templates import register_server_templates
+from voice_rewards import register_voice_rewards
+from creator_market import register_creator_market
+from community_reputation import register_community_reputation
+
+# Base command groups must be registered before their extensions.
+register_achievement_commands(tree, client, db_cursor)
+register_personal_hub(tree, client, db_cursor)
+register_community_events(tree, client, db_cursor)
+register_member_tools(tree, client, db_cursor)
+register_game_center(tree, client, db_cursor)
+register_server_insights(tree, client, db_cursor)
+register_member_collection(tree, client, db_cursor)
+register_custom_roles(tree, client, db_cursor)
+register_server_templates(tree, client, db_cursor)
+register_voice_rewards(tree, client, db_cursor)
+register_creator_market(tree, client, db_cursor)
+register_community_reputation(tree, client, db_cursor)
+
+# Existing group extensions: no extra top-level slash commands are created.
+from event_rsvp import register_event_rsvp
+from poll_admin import register_poll_admin
+from market_tools import register_market_tools
+from voice_cards import register_voice_cards
+from daily_quests import register_daily_quests
+from server_dashboard import register_server_dashboard
+from game_extensions import register_game_extensions
+from analytics_extensions import register_analytics_extensions
+from economy_extensions import register_economy_extensions
+from event_tools_extensions import register_event_tools_extensions
+from archive_extensions import register_archive_extensions
+from member_preferences import register_member_preferences
+from role_panels import register_role_panels
+from server_faq import register_server_faq
+from server_resources import register_server_resources
+from member_notifications import register_member_notifications
+from event_attendance import register_event_attendance
+from member_badges import register_member_badges
+from community_clubs import register_community_clubs
+from event_waitlist import register_event_waitlist
+from member_gallery import register_member_gallery
+from member_favorites import register_member_favorites
+from member_challenges import register_member_challenges
+
+register_event_rsvp(tree, client, db_cursor)
+register_poll_admin(tree, client, db_cursor)
+register_market_tools(tree, client, db_cursor)
+register_voice_cards(tree, client, db_cursor)
+register_daily_quests(tree, client, db_cursor)
+register_server_dashboard(tree, client, db_cursor)
+register_game_extensions(tree, client, db_cursor)
+register_analytics_extensions(tree, client, db_cursor)
+register_economy_extensions(tree, client, db_cursor)
+register_event_tools_extensions(tree, client, db_cursor)
+register_archive_extensions(tree, client, db_cursor)
+register_member_preferences(tree, client, db_cursor)
+register_role_panels(tree, client, db_cursor)
+register_server_faq(tree, client, db_cursor)
+register_server_resources(tree, client, db_cursor)
+register_member_notifications(tree, client, db_cursor)
+register_event_attendance(tree, client, db_cursor)
+register_member_badges(tree, client, db_cursor)
+register_community_clubs(tree, client, db_cursor)
+register_event_waitlist(tree, client, db_cursor)
+register_member_gallery(tree, client, db_cursor)
+register_member_favorites(tree, client, db_cursor)
+register_member_challenges(tree, client, db_cursor)
+
+# Event listeners and background workers.
+from background_automation import register_background_automation
+from poll_scheduler import register_poll_scheduler
+from guild_birthday_announcer import register_birthday_announcer
+from guild_digest import register_guild_digest
+from welcome_system import register_welcome_system
+from member_milestones import register_member_milestones
+from automation_engine import register_automation_engine
+from community_reactions import register_community_reactions
+from member_streaks import register_member_streaks
+from bot_observability import register_observability
+from db_maintenance import register_maintenance
+from command_audit import register_command_audit
+from app_error_handler import register_app_error_handler
+from feature_metrics import attach_metrics
+from server_config import ensure_schema as ensure_server_config_schema
+
+ensure_server_config_schema(db_cursor)
+register_background_automation(client, db_cursor)
+register_poll_scheduler(client, db_cursor)
+register_birthday_announcer(client, db_cursor)
+register_guild_digest(client, db_cursor)
+register_welcome_system(client, db_cursor)
+register_member_milestones(client, db_cursor)
+register_automation_engine(client, db_cursor)
+register_community_reactions(client, db_cursor)
+register_member_streaks(client, db_cursor)
+register_observability(client, db_cursor)
+register_maintenance(client, db_cursor)
+register_command_audit(client, db_cursor)
+register_app_error_handler(tree)
+attach_metrics(client)
+
+# Keep optional utilities importable for future modules and admin tooling.
+from localization import translate
+from guild_backup import create_guild_backup, serialize_backup, parse_backup, restore_guild_backup
+from developer_tools import ExtensionRegistry, build_extension_plan, format_extension_report
+from interaction_views import ConfirmActionView, PagedEmbedView, RolePickerView
+from member_statistics import message_totals, voice_totals, activity_summary
+
+
 keep_alive()
 
 if __name__ == "__main__":
