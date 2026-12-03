@@ -3188,12 +3188,7219 @@ async def emojiara(interaction: discord.Interaction, kelime: str):
     await interaction.response.send_message(eslesen[0] if eslesen else "Eslesen emoji kategorisi yok.", ephemeral=True)
 
 
+
+# ============================================================
+# TEK DOSYA BIRLESTIRME: MODUL KAYNAKLARI
+# Tum ozellik modulleri asagida dogrudan bu dosyaya gomulmustur.
+# ============================================================
+
+
+# ===== INLINE: achievement_features.py =====
+"""Persistent achievements, activity profiles and daily rewards.
+Uses the existing PostgreSQL context manager passed by main.py.
+"""
+import asyncio
+from datetime import datetime, timezone, date, timedelta
+import discord
+from discord import app_commands
+
+_SCHEMA_READY = False
+
+ACHIEVEMENTS = {
+    "first_message": ("İlk Adım", "İlk mesaj aktivitesi kaydedildi.", "💬"),
+    "chat_100": ("Sohbet Ustası", "100 mesajlık aktiviteye ulaştın.", "🗣️"),
+    "chat_1000": ("Sohbet Efsanesi", "1000 mesajlık aktiviteye ulaştın.", "📣"),
+    "voice_60": ("Sesli Misafir", "60 dakika ses aktivitesi.", "🎧"),
+    "voice_600": ("Sesli Müdavim", "600 dakika ses aktivitesi.", "🎙️"),
+    "daily_7": ("İstikrarlı", "7 günlük giriş serisi.", "🔥"),
+    "daily_30": ("Alışkanlık", "30 günlük giriş serisi.", "🏅"),
+    "rep_10": ("Sevilen Üye", "10 itibar puanı.", "⭐"),
+    "rep_100": ("Topluluk Yıldızı", "100 itibar puanı.", "🌟"),
+    "level_10": ("Yükselen", "10. seviyeye ulaştın.", "🚀"),
+}
+
+def _schema(db):
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
+    with db() as (_, cur):
+        cur.execute("""CREATE TABLE IF NOT EXISTS member_activity(
+            guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
+            messages BIGINT NOT NULL DEFAULT 0,
+            voice_minutes BIGINT NOT NULL DEFAULT 0,
+            reputation BIGINT NOT NULL DEFAULT 0,
+            daily_streak INTEGER NOT NULL DEFAULT 0,
+            last_daily DATE,
+            daily_balance BIGINT NOT NULL DEFAULT 0,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY(guild_id,user_id))""")
+        cur.execute("""CREATE TABLE IF NOT EXISTS member_achievements(
+            guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
+            achievement_key TEXT NOT NULL,unlocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY(guild_id,user_id,achievement_key))""")
+        cur.execute("""CREATE TABLE IF NOT EXISTS activity_daily(
+            guild_id TEXT NOT NULL,user_id TEXT NOT NULL,activity_date DATE NOT NULL,
+            messages INTEGER NOT NULL DEFAULT 0,voice_minutes INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(guild_id,user_id,activity_date))""")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_activity_rank ON member_activity(guild_id,messages DESC,voice_minutes DESC)")
+    _SCHEMA_READY = True
+
+def _ensure(db,g,u):
+    _schema(db)
+    with db() as (_,cur):
+        cur.execute("INSERT INTO member_activity(guild_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(str(g),str(u)))
+
+def _profile(db,g,u):
+    _ensure(db,g,u)
+    with db() as (_,cur):
+        cur.execute("""SELECT messages,voice_minutes,reputation,daily_streak,
+            last_daily,daily_balance,updated_at FROM member_activity
+            WHERE guild_id=%s AND user_id=%s""",(str(g),str(u)))
+        row=cur.fetchone()
+        cur.execute("""SELECT achievement_key,unlocked_at FROM member_achievements
+            WHERE guild_id=%s AND user_id=%s ORDER BY unlocked_at DESC""",(str(g),str(u)))
+        badges=cur.fetchall()
+        return row,badges
+
+def _award(db,g,u,amount):
+    _ensure(db,g,u)
+    with db() as (_,cur):
+        cur.execute("""UPDATE member_activity SET reputation=GREATEST(0,reputation+%s),
+            updated_at=NOW() WHERE guild_id=%s AND user_id=%s RETURNING reputation""",
+            (int(amount),str(g),str(u)))
+        return int(cur.fetchone()[0])
+
+def _daily(db,g,u):
+    _ensure(db,g,u)
+    today=date.today()
+    with db() as (_,cur):
+        cur.execute("SELECT last_daily,daily_streak,daily_balance FROM member_activity WHERE guild_id=%s AND user_id=%s FOR UPDATE",(str(g),str(u)))
+        last,streak,balance=cur.fetchone()
+        if last==today:return None
+        streak=(int(streak)+1) if last==today-timedelta(days=1) else 1
+        reward=min(100+streak*5,300)
+        cur.execute("""UPDATE member_activity SET last_daily=%s,daily_streak=%s,
+            daily_balance=daily_balance+%s,updated_at=NOW()
+            WHERE guild_id=%s AND user_id=%s RETURNING daily_balance""",
+            (today,streak,reward,str(g),str(u)))
+        return reward,streak,int(cur.fetchone()[0])
+
+def _rank(db,g,limit=10):
+    _schema(db)
+    with db() as (_,cur):
+        cur.execute("""SELECT user_id,messages,voice_minutes,reputation,daily_streak
+            FROM member_activity WHERE guild_id=%s
+            ORDER BY reputation DESC,messages DESC,voice_minutes DESC LIMIT %s""",
+            (str(g),int(limit)))
+        return cur.fetchall()
+
+def _unlock(db,g,u,key):
+    if key not in ACHIEVEMENTS:return False
+    _schema(db)
+    with db() as (_,cur):
+        cur.execute("""INSERT INTO member_achievements(guild_id,user_id,achievement_key)
+            VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING achievement_key""",
+            (str(g),str(u),key))
+        return cur.fetchone() is not None
+
+def _record_message(db,g,u):
+    _ensure(db,g,u)
+    today=date.today()
+    with db() as (_,cur):
+        cur.execute("""UPDATE member_activity SET messages=messages+1,updated_at=NOW()
+            WHERE guild_id=%s AND user_id=%s RETURNING messages""",(str(g),str(u)))
+        total=int(cur.fetchone()[0])
+        cur.execute("""INSERT INTO activity_daily(guild_id,user_id,activity_date,messages)
+            VALUES(%s,%s,%s,1) ON CONFLICT(guild_id,user_id,activity_date)
+            DO UPDATE SET messages=activity_daily.messages+1""",(str(g),str(u),today))
+    if total==1:_unlock(db,g,u,"first_message")
+    if total>=100:_unlock(db,g,u,"chat_100")
+    if total>=1000:_unlock(db,g,u,"chat_1000")
+
+def _record_voice(db,g,u,minutes):
+    _ensure(db,g,u)
+    with db() as (_,cur):
+        cur.execute("""UPDATE member_activity SET voice_minutes=voice_minutes+%s,updated_at=NOW()
+            WHERE guild_id=%s AND user_id=%s RETURNING voice_minutes""",(int(minutes),str(g),str(u)))
+        total=int(cur.fetchone()[0])
+        cur.execute("""INSERT INTO activity_daily(guild_id,user_id,activity_date,voice_minutes)
+            VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id,user_id,activity_date)
+            DO UPDATE SET voice_minutes=activity_daily.voice_minutes+EXCLUDED.voice_minutes""",
+            (str(g),str(u),date.today(),int(minutes)))
+    if total>=60:_unlock(db,g,u,"voice_60")
+    if total>=600:_unlock(db,g,u,"voice_600")
+
+def _badge_progress(db,g,u):
+    row,_=_profile(db,g,u)
+    messages,voice,rep,streak=row[0],row[1],row[2],row[3]
+    checks=[]
+    for key,threshold,current in (
+        ("chat_100",100,messages),("chat_1000",1000,messages),
+        ("voice_60",60,voice),("voice_600",600,voice),
+        ("rep_10",10,rep),("rep_100",100,rep),
+        ("daily_7",7,streak),("daily_30",30,streak)):
+        checks.append((key,int(current)>=threshold,int(current),threshold))
+    return checks
+
+def _refresh_thresholds(db,g,u):
+    row,_=_profile(db,g,u)
+    checks={"chat_100":row[0]>=100,"chat_1000":row[0]>=1000,
+            "voice_60":row[1]>=60,"voice_600":row[1]>=600,
+            "rep_10":row[2]>=10,"rep_100":row[2]>=100,
+            "daily_7":row[3]>=7,"daily_30":row[3]>=30}
+    unlocked=[]
+    for key,yes in checks.items():
+        if yes and _unlock(db,g,u,key):unlocked.append(key)
+    return unlocked
+
+def register_achievement_commands(tree,client,db):
+    async def guard(it):
+        if it.guild is None:
+            await it.response.send_message("Bu komut sunucuda kullanılabilir.",ephemeral=True)
+            return False
+        try:
+            await asyncio.to_thread(_schema,db)
+            return True
+        except Exception as exc:
+            print("Achievement DB:",type(exc).__name__,str(exc))
+            await it.response.send_message("İstatistik veritabanına erişilemedi.",ephemeral=True)
+            return False
+
+    @tree.command(name="basarimlar",description="Açtığın rozetleri ve başarımları görüntüle.")
+    async def achievements(it:discord.Interaction,uye:discord.Member=None):
+        if not await guard(it):return
+        target=uye or it.user
+        row,badges=await asyncio.to_thread(_profile,db,it.guild.id,target.id)
+        em=discord.Embed(title=f"🏆 {target.display_name} · Başarımlar",color=discord.Color.gold())
+        if not badges:
+            em.description="Henüz rozet açılmamış. Aktif oldukça yeni rozetler kazanırsın."
+        else:
+            lines=[]
+            for key,_ in badges[:20]:
+                title,desc,emoji=ACHIEVEMENTS.get(key,(key,"Başarım","🏅"))
+                lines.append(f"{emoji} **{title}** — {desc}")
+            em.description="\n".join(lines)
+        em.set_thumbnail(url=target.display_avatar.url)
+        await it.response.send_message(embed=em)
+
+    @tree.command(name="aktiviteprofil",description="Mesaj, ses, itibar ve seri istatistiklerini göster.")
+    async def activityprofile(it:discord.Interaction,uye:discord.Member=None):
+        if not await guard(it):return
+        target=uye or it.user
+        row,badges=await asyncio.to_thread(_profile,db,it.guild.id,target.id)
+        em=discord.Embed(title=f"📈 {target.display_name} · Aktivite",color=discord.Color.blurple())
+        em.set_thumbnail(url=target.display_avatar.url)
+        em.add_field(name="Mesaj",value=f"{row[0]:,}",inline=True)
+        em.add_field(name="Ses",value=f"{row[1]:,} dakika",inline=True)
+        em.add_field(name="İtibar",value=f"{row[2]:,}",inline=True)
+        em.add_field(name="Giriş serisi",value=f"{row[3]} gün",inline=True)
+        em.add_field(name="Rozet",value=str(len(badges)),inline=True)
+        em.add_field(name="Günlük puan",value=f"{row[5]:,}",inline=True)
+        await it.response.send_message(embed=em)
+
+    @tree.command(name="gunlukodul",description="Her gün giriş yaparak günlük puan kazan.")
+    async def daily_reward(it:discord.Interaction):
+        if not await guard(it):return
+        result=await asyncio.to_thread(_daily,db,it.guild.id,it.user.id)
+        if result is None:
+            await it.response.send_message("Bugünkü ödülünü zaten aldın. Yarın tekrar gel!",ephemeral=True)
+            return
+        reward,streak,balance=result
+        await asyncio.to_thread(_refresh_thresholds,db,it.guild.id,it.user.id)
+        await it.response.send_message(f"🎁 **+{reward} puan** kazandın! Seri: **{streak} gün** · Bakiye: **{balance}**",ephemeral=True)
+
+    @tree.command(name="itibarver",description="Bir üyeye günlük topluluk itibarı ver.")
+    async def give_rep(it:discord.Interaction,uye:discord.Member):
+        if not await guard(it):return
+        if uye.bot or uye.id==it.user.id:
+            await it.response.send_message("Kendine veya botlara itibar veremezsin.",ephemeral=True);return
+        today=date.today()
+        def do():
+            _schema(db)
+            with db() as (_,cur):
+                cur.execute("""CREATE TABLE IF NOT EXISTS reputation_gifts(
+                    guild_id TEXT,sender_id TEXT,target_id TEXT,gift_date DATE,
+                    PRIMARY KEY(guild_id,sender_id,gift_date))""")
+                cur.execute("""INSERT INTO reputation_gifts(guild_id,sender_id,target_id,gift_date)
+                    VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING target_id""",
+                    (str(it.guild.id),str(it.user.id),str(uye.id),today))
+                if not cur.fetchone():return False,None
+                cur.execute("""INSERT INTO member_activity(guild_id,user_id,reputation)
+                    VALUES(%s,%s,1) ON CONFLICT(guild_id,user_id)
+                    DO UPDATE SET reputation=member_activity.reputation+1,updated_at=NOW()
+                    RETURNING reputation""",(str(it.guild.id),str(uye.id)))
+                return True,int(cur.fetchone()[0])
+        ok,total=await asyncio.to_thread(do)
+        if not ok:
+            await it.response.send_message("Bugün zaten itibar verdin.",ephemeral=True);return
+        await asyncio.to_thread(_refresh_thresholds,db,it.guild.id,uye.id)
+        await it.response.send_message(f"⭐ {uye.mention} üyesine itibar verdin. Yeni puan: **{total}**")
+
+    @tree.command(name="basarimsiralama",description="Sunucunun itibar ve başarı sıralamasını göster.")
+    async def achievement_rank(it:discord.Interaction):
+        if not await guard(it):return
+        rows=await asyncio.to_thread(_rank,db,it.guild.id,10)
+        if not rows:
+            await it.response.send_message("Henüz aktivite verisi yok.",ephemeral=True);return
+        lines=[]
+        for index,r in enumerate(rows,1):
+            member=it.guild.get_member(int(r[0]))
+            name=member.display_name if member else f"Üye {r[0]}"
+            lines.append(f"**{index}.** {name} — ⭐ {r[3]} · 💬 {r[1]} · 🎧 {r[2]} dk")
+        em=discord.Embed(title="🏆 Topluluk sıralaması",description="\n".join(lines),color=discord.Color.gold())
+        await it.response.send_message(embed=em)
+
+    @tree.command(name="basarimilerleme",description="Henüz açmadığın rozetlerin ilerlemesini gör.")
+    async def achievement_progress(it:discord.Interaction):
+        if not await guard(it):return
+        await asyncio.to_thread(_refresh_thresholds,db,it.guild.id,it.user.id)
+        row,_=await asyncio.to_thread(_profile,db,it.guild.id,it.user.id)
+        checks=await asyncio.to_thread(_badge_progress,db,it.guild.id,it.user.id)
+        lines=[]
+        for key,done,current,goal in checks:
+            title,_,emoji=ACHIEVEMENTS[key]
+            percent=min(100,int(current*100/goal))
+            lines.append(f"{emoji} **{title}** — {current}/{goal} (%{percent}) {'✅' if done else '▫️'}")
+        await it.response.send_message("\n".join(lines),ephemeral=True)
+
+    @tree.command(name="gunlukaktivite",description="Son 7 günün kişisel aktivite özetini göster.")
+    async def weekly_activity(it:discord.Interaction):
+        if not await guard(it):return
+        def read():
+            _schema(db)
+            with db() as (_,cur):
+                cur.execute("""SELECT activity_date,messages,voice_minutes FROM activity_daily
+                    WHERE guild_id=%s AND user_id=%s AND activity_date>=%s
+                    ORDER BY activity_date DESC""",(str(it.guild.id),str(it.user.id),date.today()-timedelta(days=6)))
+                return cur.fetchall()
+        rows=await asyncio.to_thread(read)
+        days={r[0]:(r[1],r[2]) for r in rows}
+        lines=[]
+        for offset in range(6,-1,-1):
+            d=date.today()-timedelta(days=offset);m,v=days.get(d,(0,0))
+            lines.append(f"**{d.strftime('%d.%m')}** — 💬 {m} mesaj · 🎧 {v} dk")
+        await it.response.send_message("\n".join(lines),ephemeral=True)
+
+    async def on_message(message):
+        if message.guild is None or message.author.bot:return
+        try:
+            await asyncio.to_thread(_record_message,db,message.guild.id,message.author.id)
+        except Exception as exc:
+            print("Activity message event:",type(exc).__name__,str(exc))
+
+    client.add_listener(on_message,"on_message")
+    return True
+
+
+# ===== INLINE: analytics_extensions.py =====
+"""Additional analytics commands attached to the existing statistics group."""
+import discord
+def register_analytics_extensions(tree,client,db_cursor):
+    group=tree.get_command("istatistik")
+    if group is None: raise RuntimeError("istatistik grubu bulunamadı")
+    @group.command(name="haftalik",description="Son yedi günün günlük mesaj grafiğini göster.")
+    async def weekly(interaction:discord.Interaction,uye:discord.Member=None):
+        target=uye or interaction.user
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT day,message_count FROM si_message_daily WHERE guild_id=%s AND user_id=%s AND day>=CURRENT_DATE-6 ORDER BY day",(interaction.guild_id,target.id))
+            rows=cur.fetchall()
+        values={day:count for day,count in rows}
+        from datetime import date,timedelta
+        days=[date.today()-timedelta(days=offset) for offset in range(6,-1,-1)]
+        maximum=max([values.get(day,0) for day in days]+[1])
+        lines=[]
+        for day in days:
+            count=values.get(day,0); bar="█"*round(count/maximum*12)
+            lines.append(f"{day:%d.%m} {bar or '—'} {count}")
+        embed=discord.Embed(title=f"📊 {target.display_name} haftalık aktivite",description="\n".join(lines),color=discord.Color.blurple())
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="ekonomi",description="Sunucunun ekonomi dağılımını göster.")
+    async def economy(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COALESCE(SUM(coins),0),COALESCE(AVG(coins),0),COALESCE(MAX(coins),0) FROM hub_wallets WHERE guild_id=%s",(interaction.guild_id,))
+            users,total,average,maximum=cur.fetchone()
+        embed=discord.Embed(title="💰 Ekonomi raporu",color=discord.Color.gold())
+        embed.add_field(name="Cüzdan",value=str(users))
+        embed.add_field(name="Toplam jeton",value=f"{total:,}".replace(",","."))
+        embed.add_field(name="Ortalama",value=f"{average:,.1f}".replace(",","." ))
+        embed.add_field(name="En yüksek bakiye",value=f"{maximum:,}".replace(",","."))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="itibar",description="Sunucunun itibar dağılımını göster.")
+    async def reputation(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COALESCE(SUM(points),0),COALESCE(AVG(points),0) FROM rep_points WHERE guild_id=%s",(interaction.guild_id,))
+            users,total,average=cur.fetchone()
+        await interaction.response.send_message(f"🌟 İtibar raporu\nÜye: {users}\nToplam puan: {total}\nOrtalama: {average:.1f}",ephemeral=True)
+    return True
+
+
+# ===== INLINE: app_error_handler.py =====
+"""Centralized application command error responses."""
+import logging
+import discord
+from discord import app_commands
+logger=logging.getLogger("discord_bot.commands")
+def register_app_error_handler(tree):
+    async def on_error(interaction,error):
+        original=getattr(error,"original",error)
+        if isinstance(error,app_commands.MissingPermissions):
+            message="Bu komutu kullanmak için gerekli sunucu iznine sahip değilsin."
+        elif isinstance(error,app_commands.BotMissingPermissions):
+            message="Botun bu işlem için gerekli izni yok."
+        elif isinstance(error,app_commands.CommandOnCooldown):
+            message=f"Komut beklemede. {error.retry_after:.1f} saniye sonra tekrar dene."
+        elif isinstance(error,app_commands.TransformerError):
+            message="Girdiğin değerlerden biri geçerli biçimde değil."
+        elif isinstance(error,app_commands.CheckFailure):
+            message="Bu komutu kullanma koşullarını karşılamıyorsun."
+        else:
+            message="Komut çalıştırılırken beklenmeyen bir hata oluştu."
+            logger.exception("Application command error",exc_info=original)
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(message,ephemeral=True)
+            else:
+                await interaction.response.send_message(message,ephemeral=True)
+        except (discord.HTTPException,discord.InteractionResponded):
+            logger.warning("Could not send command error response")
+    tree.on_error=on_error
+    return on_error
+
+
+# ===== INLINE: archive_extensions.py =====
+"""Extra personal archive utilities."""
+import discord
+def register_archive_extensions(tree,client,db_cursor):
+    group=tree.get_command("arsivim")
+    if group is None: raise RuntimeError("arsivim grubu bulunamadı")
+    @group.command(name="arama",description="Arşivinde başlığa göre bağlantı ara.")
+    async def search_links(interaction:discord.Interaction,kelime:str):
+        term="%"+kelime.strip().replace("%","").replace("_","")[:60]+"%"
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,label,url FROM mc_bookmarks WHERE guild_id=%s AND user_id=%s AND label ILIKE %s ORDER BY id DESC LIMIT 10",(interaction.guild_id or 0,interaction.user.id,term))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen bağlantı yok.",ephemeral=True)
+        await interaction.response.send_message("\n".join(f"#{i} {label}\n<{url}>" for i,label,url in rows),ephemeral=True)
+    @group.command(name="kisayol_sil",description="Kayıtlı bir metin kısayolunu sil.")
+    async def delete_shortcut(interaction:discord.Interaction,kisayol:str):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM mc_snippets WHERE guild_id=%s AND user_id=%s AND shortcut=%s RETURNING id",(interaction.guild_id or 0,interaction.user.id,kisayol.lower()))
+            row=cur.fetchone()
+        await interaction.response.send_message("Kısayol silindi." if row else "Kısayol bulunamadı.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: automation_engine.py =====
+"""Configurable non-moderation event automations."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS ae_rules(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,event_name TEXT NOT NULL,action TEXT NOT NULL,channel_id BIGINT,role_id BIGINT,message TEXT NOT NULL DEFAULT '',enabled BOOLEAN NOT NULL DEFAULT TRUE,created_by BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS ae_rules_event ON ae_rules(guild_id,event_name,enabled);
+CREATE TABLE IF NOT EXISTS ae_runs(id BIGSERIAL PRIMARY KEY,rule_id BIGINT NOT NULL REFERENCES ae_rules(id) ON DELETE CASCADE,user_id BIGINT,event_at TIMESTAMPTZ DEFAULT NOW(),status TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '');
+"""
+ALLOWED_EVENTS={"member_join","member_leave","level_up","birthday"}
+ALLOWED_ACTIONS={"send_message","add_role"}
+def register_automation_engine(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    async def dispatch(guild_id,event_name,member,extra=None):
+        if event_name not in ALLOWED_EVENTS: return
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,action,channel_id,role_id,message FROM ae_rules WHERE guild_id=%s AND event_name=%s AND enabled=TRUE",(guild_id,event_name))
+            rules=cur.fetchall()
+        for rule_id,action,channel_id,role_id,message in rules:
+            status="skipped"; detail=""
+            try:
+                if action=="send_message" and channel_id:
+                    channel=client.get_channel(channel_id)
+                    if channel:
+                        text=(message or "").replace("{user}",member.mention).replace("{name}",member.display_name[:80]).replace("{server}",member.guild.name[:100])
+                        await channel.send(text[:1800],allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+                        status="done"
+                    else: detail="channel_missing"
+                elif action=="add_role" and role_id:
+                    role=member.guild.get_role(role_id)
+                    me=member.guild.me
+                    if role and me and me.guild_permissions.manage_roles and role<me.top_role:
+                        await member.add_roles(role,reason=f"Automation rule {rule_id}")
+                        status="done"
+                    else: detail="role_unavailable_or_hierarchy"
+                else: detail="invalid_action_configuration"
+            except (discord.Forbidden,discord.HTTPException) as exc:
+                status="failed"; detail=type(exc).__name__
+            with db_cursor() as (_,cur):
+                cur.execute("INSERT INTO ae_runs(rule_id,user_id,status,detail) VALUES(%s,%s,%s,%s)",(rule_id,member.id,status,detail))
+    @client.listen("on_member_join")
+    async def _auto_join(member): await dispatch(member.guild.id,"member_join",member)
+    @client.listen("on_member_remove")
+    async def _auto_leave(member): await dispatch(member.guild.id,"member_leave",member)
+    client.dispatch_community_automation=dispatch
+    return True
+def create_rule(db_cursor,guild_id,event_name,action,created_by,message="",channel_id=None,role_id=None):
+    if event_name not in ALLOWED_EVENTS: raise ValueError("Olay türü geçersiz.")
+    if action not in ALLOWED_ACTIONS: raise ValueError("Eylem türü geçersiz.")
+    if action=="send_message" and not channel_id: raise ValueError("Mesaj eylemi için kanal gerekli.")
+    if action=="add_role" and not role_id: raise ValueError("Rol eylemi için rol gerekli.")
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO ae_rules(guild_id,event_name,action,channel_id,role_id,message,created_by) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id",(guild_id,event_name,action,channel_id,role_id,str(message)[:1800],created_by))
+        return cur.fetchone()[0]
+def list_rules(db_cursor,guild_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT id,event_name,action,channel_id,role_id,enabled,created_at FROM ae_rules WHERE guild_id=%s ORDER BY id DESC",(guild_id,))
+        return cur.fetchall()
+def toggle_rule(db_cursor,guild_id,rule_id,enabled):
+    with db_cursor() as (_,cur):
+        cur.execute("UPDATE ae_rules SET enabled=%s WHERE id=%s AND guild_id=%s RETURNING id",(bool(enabled),rule_id,guild_id))
+        return cur.fetchone() is not None
+def delete_rule(db_cursor,guild_id,rule_id):
+    with db_cursor() as (_,cur):
+        cur.execute("DELETE FROM ae_rules WHERE id=%s AND guild_id=%s RETURNING id",(rule_id,guild_id))
+        return cur.fetchone() is not None
+def get_rule_history(db_cursor,guild_id,limit=30):
+    limit=max(1,min(100,int(limit)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT r.id,r.event_name,r.action,r.status,r.detail,r.event_at FROM ae_runs r JOIN ae_rules a ON a.id=r.rule_id WHERE a.guild_id=%s ORDER BY r.id DESC LIMIT %s",(guild_id,limit))
+        return cur.fetchall()
+
+
+# ===== INLINE: background_automation.py =====
+"""Background delivery service for scheduled reminders and calendar events."""
+import asyncio
+from datetime import datetime, timezone
+import discord
+
+DDL="""
+CREATE TABLE IF NOT EXISTS ba_delivery_log(id BIGSERIAL PRIMARY KEY,kind TEXT NOT NULL,object_id BIGINT NOT NULL,delivered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(kind,object_id));
+CREATE INDEX IF NOT EXISTS ba_pending_reminders ON mt_reminders(due_at) WHERE sent=FALSE;
+CREATE INDEX IF NOT EXISTS ba_pending_events ON ce_events(starts_at);
+"""
+def register_background_automation(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    async def deliver_due():
+        await client.wait_until_ready()
+        while not client.is_closed():
+            try:
+                with db_cursor() as (_,cur):
+                    cur.execute("SELECT id,guild_id,user_id,channel_id,body FROM mt_reminders WHERE sent=FALSE AND due_at<=NOW() ORDER BY due_at LIMIT 30 FOR UPDATE SKIP LOCKED")
+                    reminders=cur.fetchall()
+                    for row in reminders:
+                        cur.execute("UPDATE mt_reminders SET sent=TRUE WHERE id=%s",(row[0],))
+                        cur.execute("INSERT INTO ba_delivery_log(kind,object_id) VALUES('reminder',%s) ON CONFLICT DO NOTHING",(row[0],))
+                for rid,gid,uid,cid,body in reminders:
+                    channel=client.get_channel(cid)
+                    if channel:
+                        try: await channel.send(f"⏰ <@{uid}> hatırlatıcın: {body}",allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+                        except (discord.Forbidden,discord.HTTPException): pass
+                await asyncio.sleep(20)
+            except asyncio.CancelledError: raise
+            except Exception as exc:
+                print(f"[automation] reminder delivery error: {exc}")
+                await asyncio.sleep(30)
+    async def announce_upcoming():
+        await client.wait_until_ready()
+        while not client.is_closed():
+            try:
+                with db_cursor() as (_,cur):
+                    cur.execute("SELECT e.id,e.guild_id,e.channel_id,e.title,e.details,e.starts_at FROM ce_events e LEFT JOIN ba_delivery_log d ON d.kind='event' AND d.object_id=e.id WHERE d.id IS NULL AND e.starts_at<=NOW()+INTERVAL '15 minutes' AND e.starts_at>NOW()-INTERVAL '5 minutes' ORDER BY e.starts_at LIMIT 20 FOR UPDATE OF e SKIP LOCKED")
+                    rows=cur.fetchall()
+                    for row in rows:
+                        cur.execute("INSERT INTO ba_delivery_log(kind,object_id) VALUES('event',%s) ON CONFLICT DO NOTHING",(row[0],))
+                for eid,gid,cid,title,details,starts in rows:
+                    channel=client.get_channel(cid)
+                    if channel:
+                        embed=discord.Embed(title="📅 Etkinlik başlıyor",description=f"**{title}**\n{details or ''}",color=discord.Color.green())
+                        embed.add_field(name="Başlangıç",value=discord.utils.format_dt(starts,style="R"))
+                        try: await channel.send(embed=embed)
+                        except (discord.Forbidden,discord.HTTPException): pass
+                await asyncio.sleep(60)
+            except asyncio.CancelledError: raise
+            except Exception as exc:
+                print(f"[automation] event delivery error: {exc}")
+                await asyncio.sleep(60)
+    @client.listen("on_ready")
+    async def start_automation():
+        if not getattr(client,"_background_automation_started",False):
+            client._background_automation_started=True
+            client.loop.create_task(deliver_due())
+            client.loop.create_task(announce_upcoming())
+    return True
+
+
+# ===== INLINE: bot_observability.py =====
+"""Structured diagnostics, bounded metrics and periodic health reporting."""
+import asyncio
+import logging
+import time
+from collections import Counter,deque
+from datetime import datetime,timezone
+import discord
+
+class Metrics:
+    def __init__(self,window=300):
+        self.window=max(30,int(window))
+        self.counters=Counter()
+        self.samples={}
+        self.started_at=time.monotonic()
+    def increment(self,name,amount=1):
+        self.counters[str(name)]+=int(amount)
+        return self.counters[str(name)]
+    def observe(self,name,value):
+        queue=self.samples.setdefault(str(name),deque(maxlen=1000))
+        queue.append((time.monotonic(),float(value)))
+        self._prune(queue)
+    def _prune(self,queue):
+        cutoff=time.monotonic()-self.window
+        while queue and queue[0][0]<cutoff: queue.popleft()
+    def snapshot(self):
+        result={"uptime_seconds":int(time.monotonic()-self.started_at),"counters":dict(self.counters),"gauges":{}}
+        for name,queue in self.samples.items():
+            self._prune(queue)
+            values=[value for _,value in queue]
+            if values:
+                result["gauges"][name]={"count":len(values),"average":sum(values)/len(values),"maximum":max(values)}
+        return result
+    def reset(self):
+        self.counters.clear()
+        self.samples.clear()
+        self.started_at=time.monotonic()
+
+class RateLimitedLogger:
+    def __init__(self,logger=None,interval=10):
+        self.logger=logger or logging.getLogger("discord_bot")
+        self.interval=max(1,float(interval))
+        self.last={}
+        self.suppressed=Counter()
+    def log(self,level,key,message,*args):
+        now=time.monotonic()
+        last=self.last.get(key,0)
+        if now-last<self.interval:
+            self.suppressed[key]+=1
+            return False
+        extra=self.suppressed.pop(key,0)
+        self.last[key]=now
+        suffix=f" ({extra} benzer kayıt bastırıldı)" if extra else ""
+        self.logger.log(level,str(message)+suffix,*args)
+        return True
+    def info(self,key,message,*args): return self.log(logging.INFO,key,message,*args)
+    def warning(self,key,message,*args): return self.log(logging.WARNING,key,message,*args)
+    def error(self,key,message,*args): return self.log(logging.ERROR,key,message,*args)
+
+def configure_logging(level="INFO"):
+    numeric=getattr(logging,str(level).upper(),logging.INFO)
+    logging.basicConfig(level=numeric,format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    return logging.getLogger("discord_bot")
+
+def register_observability(client,db_cursor,interval=120):
+    logger=configure_logging()
+    metrics=Metrics()
+    limited=RateLimitedLogger(logger)
+    @client.listen("on_ready")
+    async def _observe_ready():
+        limited.info("ready","Bot hazır: %s sunucu",len(client.guilds))
+    @client.listen("on_message")
+    async def _observe_message(message):
+        if message.author.bot: return
+        metrics.increment("messages")
+    @client.listen("on_command_completion")
+    async def _observe_prefix_command(ctx):
+        metrics.increment("prefix_commands")
+    @client.listen("on_app_command_completion")
+    async def _observe_app_command(interaction,command):
+        metrics.increment("application_commands")
+        metrics.increment("command:"+command.qualified_name)
+    @client.listen("on_socket_response")
+    async def _observe_socket(payload):
+        metrics.increment("gateway_events")
+    async def report_loop():
+        await client.wait_until_ready()
+        while not client.is_closed():
+            try:
+                snapshot=metrics.snapshot()
+                logger.debug("Bot metrics: %s",snapshot)
+                await asyncio.sleep(max(30,int(interval)))
+            except asyncio.CancelledError: raise
+            except Exception:
+                logger.exception("Metrics döngüsü hata verdi")
+                await asyncio.sleep(30)
+    @client.listen("on_ready")
+    async def _start_reporter():
+        if not getattr(client,"_metrics_task_started",False):
+            client._metrics_task_started=True
+            client.loop.create_task(report_loop())
+    client.metrics=metrics
+    client.rate_limited_logger=limited
+    return metrics
+
+def database_ping(db_cursor):
+    started=time.perf_counter()
+    try:
+        with db_cursor() as (_,cur): cur.execute("SELECT 1")
+        return True,(time.perf_counter()-started)*1000,None
+    except Exception as exc:
+        return False,(time.perf_counter()-started)*1000,type(exc).__name__
+
+def make_health_payload(client,db_cursor):
+    ok,latency,error=database_ping(db_cursor)
+    return {"ready":client.is_ready(),"guilds":len(client.guilds),"latency_ms":round(client.latency*1000,2),"database_ok":ok,"database_latency_ms":round(latency,2),"database_error":error,"checked_at":datetime.now(timezone.utc).isoformat()}
+
+def format_health_payload(payload):
+    rows=[]
+    for key,value in payload.items():
+        rows.append(f"{key}: {value}")
+    return "\n".join(rows)
+
+async def send_health_report(client,db_cursor,channel_id):
+    channel=client.get_channel(int(channel_id))
+    if channel is None: return False
+    payload=make_health_payload(client,db_cursor)
+    color=discord.Color.green() if payload["database_ok"] else discord.Color.red()
+    embed=discord.Embed(title="Bot sağlık raporu",description=format_health_payload(payload),color=color)
+    await channel.send(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    return True
+
+
+# ===== INLINE: command_audit.py =====
+"""Application command usage audit with privacy-conscious fields."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS ca_command_usage(id BIGSERIAL PRIMARY KEY,guild_id BIGINT,user_id BIGINT NOT NULL,command_name TEXT NOT NULL,success BOOLEAN NOT NULL DEFAULT TRUE,executed_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS ca_command_time ON ca_command_usage(guild_id,executed_at DESC);
+CREATE INDEX IF NOT EXISTS ca_command_name ON ca_command_usage(guild_id,command_name);
+"""
+def register_command_audit(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_app_command_completion")
+    async def _command_complete(interaction,command):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO ca_command_usage(guild_id,user_id,command_name,success) VALUES(%s,%s,%s,TRUE)",(interaction.guild_id,interaction.user.id,command.qualified_name[:100]))
+    @client.listen("on_app_command_error")
+    async def _command_error(interaction,error):
+        command=getattr(interaction,"command",None)
+        name=getattr(command,"qualified_name","unknown")
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO ca_command_usage(guild_id,user_id,command_name,success) VALUES(%s,%s,%s,FALSE)",(interaction.guild_id,interaction.user.id,str(name)[:100]))
+    return True
+def command_usage_summary(db_cursor,guild_id,days=7):
+    days=max(1,min(365,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(*) FILTER(WHERE success=FALSE) FROM ca_command_usage WHERE guild_id=%s AND executed_at>=NOW()-(%s * INTERVAL '1 day')",(guild_id,days))
+        totals=cur.fetchone()
+        cur.execute("SELECT command_name,COUNT(*) FROM ca_command_usage WHERE guild_id=%s AND executed_at>=NOW()-(%s * INTERVAL '1 day') GROUP BY command_name ORDER BY COUNT(*) DESC LIMIT 15",(guild_id,days))
+        commands=cur.fetchall()
+    return {"total":totals[0],"unique_users":totals[1],"errors":totals[2],"commands":commands}
+def command_usage_by_user(db_cursor,guild_id,limit=10):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT user_id,COUNT(*) FROM ca_command_usage WHERE guild_id=%s AND executed_at>=NOW()-INTERVAL '7 days' GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT %s",(guild_id,max(1,min(25,int(limit)))))
+        return cur.fetchall()
+
+
+# ===== INLINE: community_clubs.py =====
+"""Interest clubs with membership lists and leaderboards."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS cc_clubs(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,name TEXT NOT NULL,description TEXT NOT NULL,owner_id BIGINT NOT NULL,active BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ DEFAULT NOW(),UNIQUE(guild_id,name));
+CREATE TABLE IF NOT EXISTS cc_members(club_id BIGINT NOT NULL REFERENCES cc_clubs(id) ON DELETE CASCADE,user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(club_id,user_id));
+"""
+def ensure_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+def register_community_clubs(tree,client,db_cursor):
+    ensure_schema(db_cursor)
+    group=tree.get_command("itibar")
+    if group is None: raise RuntimeError("itibar grubu bulunamadı")
+    @group.command(name="kulup_olustur",description="Bir ilgi alanı kulübü oluştur.")
+    async def create(interaction:discord.Interaction,ad:str,aciklama:str):
+        name=ad.strip()[:60]
+        if len(name)<3: return await interaction.response.send_message("Kulüp adı en az 3 karakter olmalı.",ephemeral=True)
+        try:
+            with db_cursor() as (_,cur):
+                cur.execute("INSERT INTO cc_clubs(guild_id,name,description,owner_id) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,name,aciklama[:500],interaction.user.id))
+                club_id=cur.fetchone()[0]
+                cur.execute("INSERT INTO cc_members(club_id,user_id) VALUES(%s,%s)",(club_id,interaction.user.id))
+        except Exception:
+            return await interaction.response.send_message("Bu isimde bir kulüp zaten var veya kayıt oluşturulamadı.",ephemeral=True)
+        await interaction.response.send_message(f"🎉 **{name}** kulübü oluşturuldu. ID: #{club_id}")
+    @group.command(name="kulup_liste",description="Sunucudaki aktif kulüpleri göster.")
+    async def list_clubs(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.id,c.name,c.description,c.owner_id,COUNT(m.user_id) FROM cc_clubs c LEFT JOIN cc_members m ON m.club_id=c.id WHERE c.guild_id=%s AND c.active=TRUE GROUP BY c.id ORDER BY COUNT(m.user_id) DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz kulüp yok.",ephemeral=True)
+        embed=discord.Embed(title="👥 Topluluk kulüpleri",color=discord.Color.blurple())
+        for cid,name,description,owner,count in rows:
+            embed.add_field(name=f"#{cid} {name} · {count} üye",value=f"{description}\nKurucu: <@{owner}>",inline=False)
+        await interaction.response.send_message(embed=embed)
+    @group.command(name="kulup_katil",description="Bir kulübe katıl.")
+    async def join(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO cc_members(club_id,user_id) SELECT id,%s FROM cc_clubs WHERE id=%s AND guild_id=%s AND active=TRUE ON CONFLICT DO NOTHING RETURNING club_id",(interaction.user.id,kulup_id,interaction.guild_id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Kulübe katıldın." if row else "Kulüp bulunamadı veya zaten üyesin.",ephemeral=True)
+    @group.command(name="kulup_ayril",description="Üyesi olduğun bir kulüpten ayrıl.")
+    async def leave(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM cc_members WHERE club_id=%s AND user_id=%s AND EXISTS(SELECT 1 FROM cc_clubs WHERE id=%s AND guild_id=%s AND owner_id<>%s) RETURNING club_id",(kulup_id,interaction.user.id,kulup_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Kulüpten ayrıldın." if row else "Kulüp bulunamadı veya kurucu kulüpten ayrılamaz.",ephemeral=True)
+    @group.command(name="kulup_uyeleri",description="Bir kulübün üyelerini listeler.")
+    async def members(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.name,m.user_id FROM cc_clubs c JOIN cc_members m ON m.club_id=c.id WHERE c.id=%s AND c.guild_id=%s ORDER BY m.joined_at LIMIT 50",(kulup_id,interaction.guild_id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Kulüp veya üye bulunamadı.",ephemeral=True)
+        await interaction.response.send_message(f"**{rows[0][0]} üyeleri**\n"+"\n".join(f"• <@{uid}>" for _,uid in rows),ephemeral=True)
+    return True
+
+
+# ===== INLINE: community_events.py =====
+"""Community event tools: polls, suggestions, birthdays and event calendar."""
+from datetime import datetime, timedelta, timezone
+import discord
+from discord import app_commands
+
+DDL = """
+CREATE TABLE IF NOT EXISTS ce_polls(
+ id BIGSERIAL PRIMARY KEY, guild_id BIGINT NOT NULL, channel_id BIGINT NOT NULL,
+ message_id BIGINT, owner_id BIGINT NOT NULL, question TEXT NOT NULL,
+ options JSONB NOT NULL, closes_at TIMESTAMPTZ, closed BOOLEAN NOT NULL DEFAULT FALSE,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS ce_votes(
+ poll_id BIGINT NOT NULL REFERENCES ce_polls(id) ON DELETE CASCADE,
+ user_id BIGINT NOT NULL, option_index INTEGER NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(poll_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS ce_suggestions(
+ id BIGSERIAL PRIMARY KEY, guild_id BIGINT NOT NULL, user_id BIGINT NOT NULL,
+ body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+ staff_note TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS ce_birthdays(
+ guild_id BIGINT NOT NULL, user_id BIGINT NOT NULL, month INTEGER NOT NULL,
+ day INTEGER NOT NULL, year INTEGER, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY(guild_id,user_id), CHECK(month BETWEEN 1 AND 12), CHECK(day BETWEEN 1 AND 31)
+);
+CREATE TABLE IF NOT EXISTS ce_events(
+ id BIGSERIAL PRIMARY KEY, guild_id BIGINT NOT NULL, channel_id BIGINT NOT NULL,
+ owner_id BIGINT NOT NULL, title TEXT NOT NULL, details TEXT NOT NULL,
+ starts_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ce_events_date ON ce_events(guild_id,starts_at);
+CREATE INDEX IF NOT EXISTS ce_suggest_status ON ce_suggestions(guild_id,status,id DESC);
+"""
+
+def register_community_events(tree, client, db_cursor):
+    with db_cursor() as (_, cur):
+        cur.execute(DDL)
+
+    polls = app_commands.Group(name="anket", description="Topluluk anketleri")
+    suggestions = app_commands.Group(name="onerim", description="Topluluk önerileri")
+    birthdays = app_commands.Group(name="dogumgunu", description="Doğum günü kayıtları")
+    events = app_commands.Group(name="etkinlik", description="Sunucu etkinlik takvimi")
+
+    async def poll_embed(guild_id, poll_id):
+        with db_cursor() as (_, cur):
+            cur.execute("SELECT question,options,closes_at,closed FROM ce_polls WHERE id=%s AND guild_id=%s",(poll_id,guild_id))
+            row=cur.fetchone()
+            cur.execute("SELECT option_index,COUNT(*) FROM ce_votes WHERE poll_id=%s GROUP BY option_index",(poll_id,))
+            counts=dict(cur.fetchall())
+        if not row: return None
+        question, options, closes_at, closed=row
+        embed=discord.Embed(title="📊 "+question, color=discord.Color.blurple())
+        total=sum(counts.values())
+        for i,opt in enumerate(options):
+            n=counts.get(i,0); bar="▰"*min(12,round((n/max(total,1))*12))
+            embed.add_field(name=f"{i+1}. {opt}",value=f"{bar or '—'}  {n} oy ({(n/max(total,1))*100:.1f}%)",inline=False)
+        embed.set_footer(text=f"Anket #{poll_id} • {total} oy • {'Kapalı' if closed else 'Açık'}")
+        return embed
+
+    class PollView(discord.ui.View):
+        def __init__(self,poll_id,options,disabled=False):
+            super().__init__(timeout=None)
+            self.poll_id=poll_id
+            for idx,label in enumerate(options[:5]):
+                button=discord.ui.Button(label=label[:80],style=discord.ButtonStyle.primary,custom_id=f"cepoll:{poll_id}:{idx}",disabled=disabled,row=idx//3)
+                button.callback=self.make_callback(idx)
+                self.add_item(button)
+        def make_callback(self,index):
+            async def callback(interaction):
+                with db_cursor() as (_,cur):
+                    cur.execute("SELECT closed FROM ce_polls WHERE id=%s AND guild_id=%s",(self.poll_id,interaction.guild_id))
+                    status=cur.fetchone()
+                    if not status or status[0]:
+                        return await interaction.response.send_message("Bu anket kapalı.",ephemeral=True)
+                    cur.execute("SELECT 1 FROM ce_polls p WHERE p.id=%s AND (p.closes_at IS NULL OR p.closes_at>NOW())",(self.poll_id,))
+                    if not cur.fetchone():
+                        return await interaction.response.send_message("Anketin süresi dolmuş.",ephemeral=True)
+                    cur.execute("INSERT INTO ce_votes(poll_id,user_id,option_index) VALUES(%s,%s,%s) ON CONFLICT(poll_id,user_id) DO UPDATE SET option_index=EXCLUDED.option_index,created_at=NOW()",(self.poll_id,interaction.user.id,index))
+                embed=await poll_embed(interaction.guild_id,self.poll_id)
+                await interaction.response.edit_message(embed=embed,view=self)
+            return callback
+
+    @polls.command(name="olustur",description="2-5 seçenekli anket oluştur.")
+    @app_commands.describe(soru="Anket sorusu",secenekler="Seçenekleri virgülle ayır",sure_saat="0 ise süresiz")
+    async def create_poll(interaction:discord.Interaction,soru:str,secenekler:str,sure_saat:app_commands.Range[int,0,720]=24):
+        if not interaction.guild: return await interaction.response.send_message("Sunucuda kullanılabilir.",ephemeral=True)
+        opts=[x.strip()[:80] for x in secenekler.split(",") if x.strip()]
+        if len(opts)<2 or len(opts)>5 or len(set(x.casefold() for x in opts))!=len(opts):
+            return await interaction.response.send_message("2-5 farklı seçenek gir; seçenekleri virgülle ayır.",ephemeral=True)
+        closes=datetime.now(timezone.utc)+timedelta(hours=sure_saat) if sure_saat else None
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO ce_polls(guild_id,channel_id,owner_id,question,options,closes_at) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.channel_id,interaction.user.id,soru[:180],__import__('json').dumps(opts),closes))
+            pid=cur.fetchone()[0]
+        embed=await poll_embed(interaction.guild_id,pid)
+        await interaction.response.send_message(embed=embed,view=PollView(pid,opts))
+        msg=await interaction.original_response()
+        with db_cursor() as (_,cur): cur.execute("UPDATE ce_polls SET message_id=%s WHERE id=%s",(msg.id,pid))
+
+    @polls.command(name="sonuc",description="Anket sonuçlarını göster.")
+    async def poll_result(interaction:discord.Interaction,anket_id:int):
+        embed=await poll_embed(interaction.guild_id,anket_id)
+        if not embed: return await interaction.response.send_message("Anket bulunamadı.",ephemeral=True)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+
+    @polls.command(name="kapat",description="Kendi anketini kapat veya yönetici olarak herhangi birini kapat.")
+    async def poll_close(interaction:discord.Interaction,anket_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT owner_id FROM ce_polls WHERE id=%s AND guild_id=%s",(anket_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Anket bulunamadı.",ephemeral=True)
+            if row[0]!=interaction.user.id and not interaction.user.guild_permissions.manage_guild:
+                return await interaction.response.send_message("Bu anketi kapatma yetkin yok.",ephemeral=True)
+            cur.execute("UPDATE ce_polls SET closed=TRUE WHERE id=%s",(anket_id,))
+        await interaction.response.send_message(f"Anket #{anket_id} kapatıldı.",ephemeral=True)
+
+    @suggestions.command(name="gonder",description="Sunucu için öneri gönder.")
+    async def suggestion_send(interaction:discord.Interaction,metin:str):
+        if not interaction.guild: return await interaction.response.send_message("Sunucuda kullanılabilir.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO ce_suggestions(guild_id,user_id,body) VALUES(%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,metin[:1500]))
+            sid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Önerin kaydedildi. Takip numarası: **#{sid}**",ephemeral=True)
+
+    @suggestions.command(name="durum",description="Gönderdiğin önerinin durumunu gör.")
+    async def suggestion_status(interaction:discord.Interaction,oner_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,status,staff_note,body FROM ce_suggestions WHERE id=%s AND guild_id=%s",(oner_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row or (row[0]!=interaction.user.id and not interaction.user.guild_permissions.manage_guild):
+            return await interaction.response.send_message("Öneri bulunamadı veya erişim iznin yok.",ephemeral=True)
+        await interaction.response.send_message(f"**#{oner_id} — {row[1]}**\n{row[3][:500]}\nNot: {row[2] or 'Yok'}",ephemeral=True)
+
+    @suggestions.command(name="incele",description="Öneri durumunu yönetici olarak güncelle.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def suggestion_review(interaction:discord.Interaction,oner_id:int,durum:str,not_metni:str=""):
+        if durum not in {"pending","accepted","rejected","planned"}:
+            return await interaction.response.send_message("Durum: pending, accepted, rejected veya planned olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE ce_suggestions SET status=%s,staff_note=%s WHERE id=%s AND guild_id=%s RETURNING id",(durum,not_metni[:400],oner_id,interaction.guild_id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Öneri güncellendi." if row else "Öneri bulunamadı.",ephemeral=True)
+
+    @birthdays.command(name="kaydet",description="Doğum gününü kaydet (yıl isteğe bağlı).")
+    async def birthday_set(interaction:discord.Interaction,ay:app_commands.Range[int,1,12],gun:app_commands.Range[int,1,31],yil:app_commands.Range[int,1900,2100]=None):
+        import calendar
+        if gun>calendar.monthrange(2024 if ay==2 else 2025,ay)[1]:
+            return await interaction.response.send_message("Bu ay için geçersiz gün.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO ce_birthdays(guild_id,user_id,month,day,year) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET month=EXCLUDED.month,day=EXCLUDED.day,year=EXCLUDED.year",(interaction.guild_id,interaction.user.id,ay,gun,yil))
+        await interaction.response.send_message("🎂 Doğum günün kaydedildi.",ephemeral=True)
+
+    @birthdays.command(name="liste",description="Yaklaşan doğum günlerini listeler.")
+    async def birthday_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,month,day FROM ce_birthdays WHERE guild_id=%s ORDER BY month,day LIMIT 30",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz doğum günü kaydı yok.",ephemeral=True)
+        lines=[]
+        for uid,m,d in rows:
+            member=interaction.guild.get_member(uid)
+            lines.append(f"• {(member.display_name if member else str(uid))}: {d:02d}.{m:02d}")
+        await interaction.response.send_message("🎂 **Doğum günleri**\n"+"\n".join(lines),ephemeral=True)
+
+    @events.command(name="ekle",description="Sunucu takvimine etkinlik ekle.")
+    async def event_add(interaction:discord.Interaction,baslik:str,tarih:str,aciklama:str=""):
+        try: starts=datetime.fromisoformat(tarih.replace("Z","+00:00"))
+        except ValueError: return await interaction.response.send_message("Tarihi ISO biçiminde gir: 2026-12-24T19:00+04:00",ephemeral=True)
+        if starts.tzinfo is None: return await interaction.response.send_message("Saat dilimini de belirt (ör. +04:00).",ephemeral=True)
+        if starts<=datetime.now(timezone.utc): return await interaction.response.send_message("Etkinlik gelecekte olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO ce_events(guild_id,channel_id,owner_id,title,details,starts_at) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.channel_id,interaction.user.id,baslik[:100],aciklama[:1000],starts))
+            eid=cur.fetchone()[0]
+        await interaction.response.send_message(f"📅 Etkinlik takvime eklendi: **#{eid}** — {starts.isoformat()}")
+
+    @events.command(name="liste",description="Yaklaşan sunucu etkinliklerini göster.")
+    async def event_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,starts_at,details FROM ce_events WHERE guild_id=%s AND starts_at>NOW() ORDER BY starts_at LIMIT 10",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Yaklaşan etkinlik yok.",ephemeral=True)
+        embed=discord.Embed(title="📅 Yaklaşan etkinlikler",color=discord.Color.green())
+        for eid,title,starts,details in rows:
+            embed.add_field(name=f"#{eid} · {title}",value=f"{starts.astimezone(timezone.utc).strftime('%d.%m.%Y %H:%M UTC')}\n{details or 'Açıklama yok'}",inline=False)
+        await interaction.response.send_message(embed=embed)
+
+    tree.add_command(polls); tree.add_command(suggestions); tree.add_command(birthdays); tree.add_command(events)
+    return True
+
+
+# ===== INLINE: community_reactions.py =====
+"""Starboard and appreciation reactions with per-guild configuration."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS cr_starboard_config(guild_id BIGINT PRIMARY KEY,channel_id BIGINT NOT NULL,emoji TEXT NOT NULL DEFAULT '⭐',threshold INTEGER NOT NULL DEFAULT 3);
+CREATE TABLE IF NOT EXISTS cr_starboard_posts(guild_id BIGINT NOT NULL,source_message_id BIGINT NOT NULL,starboard_message_id BIGINT NOT NULL,stars INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild_id,source_message_id));
+CREATE TABLE IF NOT EXISTS cr_thanks(guild_id BIGINT NOT NULL,message_id BIGINT NOT NULL,user_id BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,message_id,user_id));
+"""
+def register_community_reactions(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_raw_reaction_add")
+    async def _starboard_add(payload):
+        if not payload.guild_id or payload.member and payload.member.bot: return
+        guild=client.get_guild(payload.guild_id)
+        if guild is None: return
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT channel_id,emoji,threshold FROM cr_starboard_config WHERE guild_id=%s",(payload.guild_id,))
+            config=cur.fetchone()
+        if not config: return
+        channel_id,emoji,threshold=config
+        if str(payload.emoji)!=emoji: return
+        source_channel=client.get_channel(payload.channel_id)
+        target=client.get_channel(channel_id)
+        if source_channel is None or target is None: return
+        try: message=await source_channel.fetch_message(payload.message_id)
+        except (discord.NotFound,discord.Forbidden,discord.HTTPException): return
+        if message.author.bot: return
+        reaction=discord.utils.get(message.reactions,emoji=payload.emoji)
+        count=reaction.count if reaction else 0
+        if count<threshold: return
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT starboard_message_id FROM cr_starboard_posts WHERE guild_id=%s AND source_message_id=%s",(payload.guild_id,message.id))
+            old=cur.fetchone()
+        embed=discord.Embed(description=message.content[:3500] or "Metin içermeyen mesaj",color=discord.Color.gold(),timestamp=message.created_at)
+        embed.set_author(name=message.author.display_name,icon_url=message.author.display_avatar.url)
+        embed.add_field(name="Kaynak",value=f"[Mesaja git]({message.jump_url})")
+        embed.set_footer(text=f"{emoji} {count} tepki")
+        if message.attachments:
+            first=message.attachments[0]
+            if first.content_type and first.content_type.startswith("image/"): embed.set_image(url=first.url)
+        try:
+            if old:
+                posted=await target.fetch_message(old[0])
+                await posted.edit(embed=embed)
+            else:
+                posted=await target.send(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+                with db_cursor() as (_,cur):
+                    cur.execute("INSERT INTO cr_starboard_posts(guild_id,source_message_id,starboard_message_id,stars) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id,source_message_id) DO UPDATE SET starboard_message_id=EXCLUDED.starboard_message_id,stars=EXCLUDED.stars",(payload.guild_id,message.id,posted.id,count))
+        except discord.HTTPException: return
+    @client.listen("on_message")
+    async def _thanks_listener(message):
+        if not message.guild or message.author.bot: return
+        if message.content.strip().lower() not in {"teşekkürler","tesekkurler","thanks","sağ ol","sagol"}: return
+        if message.reference is None: return
+        try: source=await message.channel.fetch_message(message.reference.message_id)
+        except (discord.NotFound,discord.HTTPException): return
+        if source.author.bot or source.author.id==message.author.id: return
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO cr_thanks(guild_id,message_id,user_id) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(message.guild.id,source.id,message.author.id))
+    return True
+
+
+# ===== INLINE: community_reputation.py =====
+"""Member kudos and community reputation ledger."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS rep_points(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,points BIGINT NOT NULL DEFAULT 0,received BIGINT NOT NULL DEFAULT 0,given BIGINT NOT NULL DEFAULT 0,PRIMARY KEY(guild_id,user_id));
+CREATE TABLE IF NOT EXISTS rep_gifts(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,sender_id BIGINT NOT NULL,receiver_id BIGINT NOT NULL,amount INTEGER NOT NULL,message TEXT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS rep_daily(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,day DATE NOT NULL,PRIMARY KEY(guild_id,user_id,day));
+CREATE INDEX IF NOT EXISTS rep_rank_idx ON rep_points(guild_id,points DESC);
+"""
+def register_community_reputation(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="itibar",description="Üyelere teşekkür ve topluluk itibarı")
+    @group.command(name="ver",description="Bir üyeye teşekkür puanı ver.")
+    async def give(interaction:discord.Interaction,uye:discord.Member,mesaj:str="Teşekkürler!"):
+        if uye.bot or uye.id==interaction.user.id: return await interaction.response.send_message("Kendine veya botlara puan veremezsin.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO rep_daily(guild_id,user_id,day) VALUES(%s,%s,CURRENT_DATE) ON CONFLICT DO NOTHING RETURNING user_id",(interaction.guild_id,interaction.user.id))
+            if not cur.fetchone(): return await interaction.response.send_message("Günde yalnızca bir teşekkür puanı verebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO rep_points(guild_id,user_id,points,received) VALUES(%s,%s,1,1) ON CONFLICT(guild_id,user_id) DO UPDATE SET points=rep_points.points+1,received=rep_points.received+1",(interaction.guild_id,uye.id))
+            cur.execute("INSERT INTO rep_points(guild_id,user_id,given) VALUES(%s,%s,1) ON CONFLICT(guild_id,user_id) DO UPDATE SET given=rep_points.given+1",(interaction.guild_id,interaction.user.id))
+            cur.execute("INSERT INTO rep_gifts(guild_id,sender_id,receiver_id,amount,message) VALUES(%s,%s,%s,1,%s)",(interaction.guild_id,interaction.user.id,uye.id,mesaj[:250]))
+        await interaction.response.send_message(f"🌟 {uye.mention} için teşekkür puanı bıraktın: {mesaj[:250]}")
+    @group.command(name="profil",description="Bir üyenin itibar bilgilerini göster.")
+    async def profile(interaction:discord.Interaction,uye:discord.Member=None):
+        target=uye or interaction.user
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT points,received,given FROM rep_points WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,target.id))
+            row=cur.fetchone()
+        points,received,given=row if row else (0,0,0)
+        embed=discord.Embed(title=f"🌟 {target.display_name} itibarı",color=discord.Color.gold())
+        embed.add_field(name="Toplam puan",value=str(points))
+        embed.add_field(name="Alınan teşekkür",value=str(received))
+        embed.add_field(name="Verilen teşekkür",value=str(given))
+        embed.set_thumbnail(url=target.display_avatar.url)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="siralama",description="En yüksek itibara sahip üyeleri göster.")
+    async def ranking(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,points FROM rep_points WHERE guild_id=%s ORDER BY points DESC LIMIT 10",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz itibar puanı yok.",ephemeral=True)
+        lines=[]
+        for pos,(uid,points) in enumerate(rows,1):
+            member=interaction.guild.get_member(uid)
+            lines.append(f"{pos}. {member.display_name if member else uid} — {points} puan")
+        await interaction.response.send_message("🏆 **İtibar sıralaması**\n"+"\n".join(lines))
+    @group.command(name="gecmis",description="Aldığın son teşekkürleri görüntüle.")
+    async def history(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT sender_id,message,created_at FROM rep_gifts WHERE guild_id=%s AND receiver_id=%s ORDER BY id DESC LIMIT 10",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz teşekkür almadın.",ephemeral=True)
+        lines=[f"• <@{uid}> — {msg} ({when:%d.%m})" for uid,msg,when in rows]
+        await interaction.response.send_message("💬 **Teşekkür geçmişin**\n"+"\n".join(lines),ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: creator_market.py =====
+"""Community marketplace: member listings, safe trade requests and history."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS cm_listings(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,seller_id BIGINT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,price BIGINT NOT NULL CHECK(price>=0),active BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS cm_orders(id BIGSERIAL PRIMARY KEY,listing_id BIGINT NOT NULL REFERENCES cm_listings(id),buyer_id BIGINT NOT NULL,seller_id BIGINT NOT NULL,status TEXT NOT NULL DEFAULT 'requested',created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS cm_active_listings ON cm_listings(guild_id,active,created_at DESC);
+CREATE INDEX IF NOT EXISTS cm_orders_buyer ON cm_orders(buyer_id,status);
+"""
+def register_creator_market(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="pazar",description="Topluluk içi sanal ürün ilan panosu")
+    @group.command(name="ilan_ac",description="Sanal ürün veya hizmet ilanı oluştur.")
+    async def create(interaction:discord.Interaction,baslik:str,aciklama:str,fiyat:app_commands.Range[int,0,1000000]):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO cm_listings(guild_id,seller_id,title,description,price) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,baslik[:100],aciklama[:800],fiyat))
+            lid=cur.fetchone()[0]
+        await interaction.response.send_message(f"İlanın açıldı: #{lid}",ephemeral=True)
+    @group.command(name="ilanlar",description="Aktif ilanları göster.")
+    async def browse(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,seller_id,title,description,price FROM cm_listings WHERE guild_id=%s AND active=TRUE ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Aktif ilan yok.",ephemeral=True)
+        embed=discord.Embed(title="🛒 Topluluk pazarı",color=discord.Color.green())
+        for lid,seller,title,desc,price in rows:
+            embed.add_field(name=f"#{lid} · {title} · {price} jeton",value=f"{desc}\nSatıcı: <@{seller}>",inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="ilanim",description="Kendi ilanlarını listeler.")
+    async def mine(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,price,active FROM cm_listings WHERE guild_id=%s AND seller_id=%s ORDER BY id DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("İlanın yok.",ephemeral=True)
+        await interaction.response.send_message("\n".join(f"#{i} {t} · {p} jeton · {'aktif' if a else 'kapalı'}" for i,t,p,a in rows),ephemeral=True)
+    @group.command(name="ilan_kapat",description="Kendi ilanını kapat.")
+    async def close(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE cm_listings SET active=FALSE WHERE id=%s AND guild_id=%s AND seller_id=%s AND active=TRUE RETURNING id",(ilan_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("İlan kapatıldı." if row else "Aktif ilan bulunamadı.",ephemeral=True)
+    @group.command(name="teklif",description="Bir ilan için satıcıya teklif isteği gönder.")
+    async def offer(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT seller_id,title,active FROM cm_listings WHERE id=%s AND guild_id=%s",(ilan_id,interaction.guild_id))
+            listing=cur.fetchone()
+            if not listing or not listing[2]: return await interaction.response.send_message("Aktif ilan bulunamadı.",ephemeral=True)
+            if listing[0]==interaction.user.id: return await interaction.response.send_message("Kendi ilanına teklif veremezsin.",ephemeral=True)
+            cur.execute("INSERT INTO cm_orders(listing_id,buyer_id,seller_id) VALUES(%s,%s,%s) RETURNING id",(ilan_id,interaction.user.id,listing[0]))
+            oid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Teklif isteğin #{oid} olarak kaydedildi. Satıcıyla sunucu kuralları içinde iletişime geç.",ephemeral=True)
+    @group.command(name="tekliflerim",description="Gelen ve gönderilen teklif isteklerini göster.")
+    async def offers(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,listing_id,buyer_id,seller_id,status FROM cm_orders WHERE buyer_id=%s OR seller_id=%s ORDER BY id DESC LIMIT 20",(interaction.user.id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Teklif isteği yok.",ephemeral=True)
+        lines=[f"#{i} ilan:{lid} alıcı:<@{buyer}> satıcı:<@{seller}> durum:{status}" for i,lid,buyer,seller,status in rows]
+        await interaction.response.send_message("\n".join(lines),ephemeral=True)
+    @group.command(name="teklif_durum",description="Teklif isteğini kabul et veya reddet.")
+    async def offer_status(interaction:discord.Interaction,teklif_id:int,durum:str):
+        if durum not in {"accepted","rejected"}: return await interaction.response.send_message("Durum accepted veya rejected olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE cm_orders SET status=%s WHERE id=%s AND seller_id=%s AND status='requested' RETURNING id",(durum,teklif_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Teklif durumu güncellendi." if row else "Teklif bulunamadı veya sana ait değil.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: custom_roles.py =====
+"""Self-service cosmetic roles with hierarchy checks."""
+import discord
+from discord import app_commands
+DDL="CREATE TABLE IF NOT EXISTS cr_catalog(guild_id BIGINT NOT NULL,role_id BIGINT NOT NULL,label TEXT NOT NULL,enabled BOOLEAN NOT NULL DEFAULT TRUE,PRIMARY KEY(guild_id,role_id));"
+def register_custom_roles(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="ozelrol",description="Üyelerin seçebildiği kozmetik roller")
+    @group.command(name="liste",description="Seçilebilir kozmetik rolleri göster.")
+    async def list_roles(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT role_id,label FROM cr_catalog WHERE guild_id=%s AND enabled=TRUE ORDER BY label",(interaction.guild_id,))
+            rows=cur.fetchall()
+        lines=[]
+        for rid,label in rows:
+            role=interaction.guild.get_role(rid)
+            if role: lines.append(f"• {role.mention} — {label}")
+        await interaction.response.send_message("\n".join(lines) if lines else "Seçilebilir rol yok.",ephemeral=True)
+    @group.command(name="al",description="Katalogdaki kozmetik rolü al.")
+    async def take_role(interaction:discord.Interaction,rol:discord.Role):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM cr_catalog WHERE guild_id=%s AND role_id=%s AND enabled=TRUE",(interaction.guild_id,rol.id))
+            allowed=cur.fetchone()
+        me=interaction.guild.me
+        if not allowed: return await interaction.response.send_message("Bu rol katalogda yok.",ephemeral=True)
+        if not me or not me.guild_permissions.manage_roles or rol>=me.top_role: return await interaction.response.send_message("Botun rol hiyerarşisi uygun değil.",ephemeral=True)
+        if rol in interaction.user.roles: return await interaction.response.send_message("Bu role zaten sahipsin.",ephemeral=True)
+        await interaction.user.add_roles(rol,reason="Self-service cosmetic role")
+        await interaction.response.send_message(f"{rol.mention} rolünü aldın.",ephemeral=True)
+    @group.command(name="birak",description="Katalogdan aldığın kozmetik rolü bırak.")
+    async def leave_role(interaction:discord.Interaction,rol:discord.Role):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM cr_catalog WHERE guild_id=%s AND role_id=%s",(interaction.guild_id,rol.id))
+            allowed=cur.fetchone()
+        if not allowed or rol not in interaction.user.roles: return await interaction.response.send_message("Bu katalog rolüne sahip değilsin.",ephemeral=True)
+        me=interaction.guild.me
+        if not me or rol>=me.top_role: return await interaction.response.send_message("Bot rol hiyerarşisi uygun değil.",ephemeral=True)
+        await interaction.user.remove_roles(rol,reason="Self-service cosmetic role removal")
+        await interaction.response.send_message(f"{rol.name} rolünü bıraktın.",ephemeral=True)
+    @group.command(name="ekle",description="Kozmetik rol kataloğuna rol ekle.")
+    @app_commands.checks.has_permissions(manage_roles=True)
+    async def add_role(interaction:discord.Interaction,rol:discord.Role,etiket:str):
+        me=interaction.guild.me
+        if not me or rol>=me.top_role: return await interaction.response.send_message("Botun en üst rolünden aşağıda bir rol seç.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO cr_catalog(guild_id,role_id,label) VALUES(%s,%s,%s) ON CONFLICT(guild_id,role_id) DO UPDATE SET label=EXCLUDED.label,enabled=TRUE",(interaction.guild_id,rol.id,etiket[:60]))
+        await interaction.response.send_message(f"{rol.mention} kataloğa eklendi.",ephemeral=True)
+    @group.command(name="kaldir",description="Rolü katalogdan çıkar.")
+    @app_commands.checks.has_permissions(manage_roles=True)
+    async def remove_role(interaction:discord.Interaction,rol:discord.Role):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE cr_catalog SET enabled=FALSE WHERE guild_id=%s AND role_id=%s RETURNING role_id",(interaction.guild_id,rol.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Rol katalogdan çıkarıldı." if row else "Katalog kaydı yok.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: daily_quests.py =====
+"""Daily and weekly community quests driven by member activity."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS dq_progress(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,quest_key TEXT NOT NULL,period_start DATE NOT NULL,progress INTEGER NOT NULL DEFAULT 0,claimed BOOLEAN NOT NULL DEFAULT FALSE,PRIMARY KEY(guild_id,user_id,quest_key,period_start));
+CREATE TABLE IF NOT EXISTS dq_rewards(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,period_start DATE NOT NULL,coins BIGINT NOT NULL DEFAULT 0,claimed_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild_id,user_id,period_start));
+"""
+QUESTS={
+ "chat_20":{"title":"Sohbetçi","description":"Bir günde 20 mesaj gönder.","target":20,"reward":40,"period":"day"},
+ "chat_50":{"title":"Aktif üye","description":"Bir günde 50 mesaj gönder.","target":50,"reward":90,"period":"day"},
+ "voice_30":{"title":"Sesli sohbet","description":"Bir günde 30 dakika ses kanalında kal.","target":30,"reward":50,"period":"day"},
+ "voice_120":{"title":"Ses ustası","description":"Bir günde 120 dakika ses kanalında kal.","target":120,"reward":120,"period":"day"},
+ "weekly_100":{"title":"Haftalık sohbet","description":"Bir haftada 100 mesaj gönder.","target":100,"reward":250,"period":"week"},
+}
+def ensure_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+def period_start(period):
+    with db_cursor() as (_,cur):
+        if period=="week":
+            cur.execute("SELECT CURRENT_DATE-EXTRACT(ISODOW FROM CURRENT_DATE)::INTEGER+1")
+        else: cur.execute("SELECT CURRENT_DATE")
+        return cur.fetchone()[0]
+def add_progress(db_cursor,guild_id,user_id,quest_key,amount=1):
+    quest=QUESTS.get(quest_key)
+    if not quest or amount<=0: return 0
+    start=period_start(quest["period"])
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO dq_progress(guild_id,user_id,quest_key,period_start,progress) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id,quest_key,period_start) DO UPDATE SET progress=LEAST(%s,dq_progress.progress+EXCLUDED.progress) RETURNING progress",(guild_id,user_id,quest_key,start,int(amount),quest["target"]))
+        return cur.fetchone()[0]
+def get_progress(db_cursor,guild_id,user_id):
+    result={}
+    for key,quest in QUESTS.items():
+        start=period_start(quest["period"])
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT progress,claimed FROM dq_progress WHERE guild_id=%s AND user_id=%s AND quest_key=%s AND period_start=%s",(guild_id,user_id,key,start))
+            row=cur.fetchone()
+        result[key]={"quest":quest,"progress":row[0] if row else 0,"claimed":row[1] if row else False}
+    return result
+def claim_reward(db_cursor,guild_id,user_id,quest_key):
+    quest=QUESTS.get(quest_key)
+    if not quest: return None
+    start=period_start(quest["period"])
+    with db_cursor() as (_,cur):
+        cur.execute("UPDATE dq_progress SET claimed=TRUE WHERE guild_id=%s AND user_id=%s AND quest_key=%s AND period_start=%s AND progress>=%s AND claimed=FALSE RETURNING progress",(guild_id,user_id,quest_key,start,quest["target"]))
+        if not cur.fetchone(): return None
+        cur.execute("INSERT INTO hub_wallets(guild_id,user_id,coins,total_earned) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET coins=hub_wallets.coins+EXCLUDED.coins,total_earned=hub_wallets.total_earned+EXCLUDED.total_earned RETURNING coins",(guild_id,user_id,quest["reward"],quest["reward"]))
+        balance=cur.fetchone()[0]
+        cur.execute("INSERT INTO dq_rewards(guild_id,user_id,period_start,coins,claimed_count) VALUES(%s,%s,%s,%s,1) ON CONFLICT(guild_id,user_id,period_start) DO UPDATE SET coins=dq_rewards.coins+EXCLUDED.coins,claimed_count=dq_rewards.claimed_count+1",(guild_id,user_id,start,quest["reward"]))
+    return {"reward":quest["reward"],"balance":balance}
+def register_daily_quests(tree,client,db_cursor):
+    ensure_schema(db_cursor)
+    group=tree.get_command("itibar")
+    if group is None: raise RuntimeError("itibar komut grubu bulunamadı")
+    @group.command(name="gorevler",description="Günlük ve haftalık görev ilerlemeni göster.")
+    async def quests(interaction:discord.Interaction):
+        data=get_progress(db_cursor,interaction.guild_id,interaction.user.id)
+        embed=discord.Embed(title="🎯 Görev panosu",color=discord.Color.gold())
+        for key,item in data.items():
+            quest=item["quest"]; current=item["progress"]
+            status="Ödül alındı" if item["claimed"] else "Tamamlandı" if current>=quest["target"] else "Devam ediyor"
+            embed.add_field(name=quest["title"],value=f"{quest['description']}\nİlerleme: {current}/{quest['target']}\nÖdül: {quest['reward']} jeton\nDurum: {status}",inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="gorev_odul",description="Tamamladığın bir görevin jeton ödülünü al.")
+    async def quest_claim(interaction:discord.Interaction,gorev:str):
+        result=claim_reward(db_cursor,interaction.guild_id,interaction.user.id,gorev)
+        if not result: return await interaction.response.send_message("Görev tamamlanmamış, zaten alınmış veya görev kodu hatalı.",ephemeral=True)
+        await interaction.response.send_message(f"🎉 {result['reward']} jeton kazandın. Bakiye: {result['balance']}",ephemeral=True)
+    @client.listen("on_message")
+    async def _quest_message(message):
+        if message.guild and not message.author.bot:
+            add_progress(db_cursor,message.guild.id,message.author.id,"chat_20",1)
+            add_progress(db_cursor,message.guild.id,message.author.id,"chat_50",1)
+            add_progress(db_cursor,message.guild.id,message.author.id,"weekly_100",1)
+    return True
+
+
+# ===== INLINE: data_privacy.py =====
+"""Member data export and deletion controls for optional feature modules."""
+import json
+import discord
+from discord import app_commands
+EXPORT_QUERIES={
+ "wallet":"SELECT coins,total_earned,daily_at FROM hub_wallets WHERE guild_id=%s AND user_id=%s",
+ "inventory":"SELECT item_key,quantity,purchased_at FROM hub_inventory WHERE guild_id=%s AND user_id=%s",
+ "profile":"SELECT title,about,color,updated_at FROM hub_profiles WHERE guild_id=%s AND user_id=%s",
+ "notes":"SELECT title,body,updated_at FROM mt_notes WHERE guild_id=%s AND user_id=%s",
+ "tasks":"SELECT body,done,due_at,created_at FROM mt_tasks WHERE guild_id=%s AND user_id=%s",
+ "reminders":"SELECT body,due_at,sent FROM mt_reminders WHERE guild_id=%s AND user_id=%s",
+ "bookmarks":"SELECT label,url,created_at FROM mc_bookmarks WHERE guild_id=%s AND user_id=%s",
+ "snippets":"SELECT shortcut,body,updated_at FROM mc_snippets WHERE guild_id=%s AND user_id=%s",
+ "preferences":"SELECT locale,timezone,notifications,private_profile FROM mp_preferences WHERE guild_id=%s AND user_id=%s",
+ "reputation":"SELECT points,received,given FROM rep_points WHERE guild_id=%s AND user_id=%s",
+ "voice":"SELECT total_seconds,sessions,last_seen FROM vr_totals WHERE guild_id=%s AND user_id=%s",
+}
+DELETE_STATEMENTS=(
+ "DELETE FROM hub_wallets WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM hub_inventory WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM hub_profiles WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mt_notes WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mt_tasks WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mt_reminders WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mc_bookmarks WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mc_snippets WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mp_preferences WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM rep_gifts WHERE guild_id=%s AND (sender_id=%s OR receiver_id=%s)",
+ "DELETE FROM rep_points WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM vr_sessions WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM vr_totals WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM vr_optouts WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM si_message_daily WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM si_voice_daily WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM si_optouts WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM ms_streaks WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM ce_birthdays WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM ce_votes WHERE user_id=%s AND poll_id IN (SELECT id FROM ce_polls WHERE guild_id=%s)",
+ "DELETE FROM ce_suggestions WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mn_inbox WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM mb_awards WHERE guild_id=%s AND user_id=%s",
+ "DELETE FROM gc_scores WHERE guild_id=%s AND user_id=%s",
+)
+def export_member_data(db_cursor,guild_id,user_id):
+    payload={"guild_id":int(guild_id),"user_id":int(user_id),"data":{}}
+    with db_cursor() as (_,cur):
+        for key,query in EXPORT_QUERIES.items():
+            cur.execute(query,(guild_id,user_id))
+            rows=cur.fetchall()
+            payload["data"][key]=[list(row) for row in rows] if key in {"inventory","notes","tasks","reminders","bookmarks","snippets"} else (list(rows[0]) if rows else None)
+    return payload
+def delete_member_data(db_cursor,guild_id,user_id):
+    deleted={}
+    with db_cursor() as (_,cur):
+        for index,statement in enumerate(DELETE_STATEMENTS):
+            if "rep_gifts" in statement:
+                cur.execute(statement,(guild_id,user_id,user_id))
+            elif "ce_votes" in statement:
+                cur.execute(statement,(user_id,guild_id))
+            else:
+                cur.execute(statement,(guild_id,user_id))
+            deleted[str(index)]=cur.rowcount
+    return deleted
+def register_data_privacy(tree,client,db_cursor):
+    group=tree.get_command("arsivim")
+    if group is None: raise RuntimeError("arsivim grubu bulunamadı")
+    @group.command(name="verilerim",description="Bu sunucuda özellik modüllerinde saklanan verilerini dışa aktar.")
+    async def export_data(interaction:discord.Interaction):
+        payload=export_member_data(db_cursor,interaction.guild_id or 0,interaction.user.id)
+        text=json.dumps(payload,ensure_ascii=False,default=str,indent=2)
+        file=discord.File(fp=__import__("io").BytesIO(text.encode("utf-8")),filename="verilerim.json")
+        await interaction.response.send_message("Kişisel verilerinin dışa aktarımı hazır.",file=file,ephemeral=True)
+    @group.command(name="verilerimi_sil",description="Özellik modüllerindeki kişisel verilerini sil.")
+    async def delete_data(interaction:discord.Interaction,onay:str):
+        if onay.casefold()!="sil": return await interaction.response.send_message("Onaylamak için onay alanına sil yaz.",ephemeral=True)
+        deleted=delete_member_data(db_cursor,interaction.guild_id or 0,interaction.user.id)
+        await interaction.response.send_message("Kişisel verilerin bu sunucudaki desteklenen özellik tablolarından silindi.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: db_maintenance.py =====
+"""Safe database maintenance and retention helpers."""
+from datetime import datetime,timezone
+import logging
+
+logger=logging.getLogger("discord_bot.database")
+
+MAINTENANCE_DDL="""
+CREATE TABLE IF NOT EXISTS bot_maintenance_runs(
+ id BIGSERIAL PRIMARY KEY,task TEXT NOT NULL,started_at TIMESTAMPTZ NOT NULL,
+ finished_at TIMESTAMPTZ,deleted_rows BIGINT NOT NULL DEFAULT 0,
+ status TEXT NOT NULL,detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS bot_maintenance_started ON bot_maintenance_runs(started_at DESC);
+"""
+
+def ensure_maintenance_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(MAINTENANCE_DDL)
+
+def record_run(db_cursor,task,status,deleted_rows=0,detail=""):
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO bot_maintenance_runs(task,started_at,finished_at,deleted_rows,status,detail) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(task,datetime.now(timezone.utc),datetime.now(timezone.utc),int(deleted_rows),status,str(detail)[:500]))
+        return cur.fetchone()[0]
+
+def cleanup_old_reminders(db_cursor,days=90,dry_run=True):
+    days=max(1,min(3650,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT COUNT(*) FROM mt_reminders WHERE sent=TRUE AND due_at<NOW()-(%s * INTERVAL '1 day')",(days,))
+        count=cur.fetchone()[0]
+        if not dry_run:
+            cur.execute("DELETE FROM mt_reminders WHERE sent=TRUE AND due_at<NOW()-(%s * INTERVAL '1 day')",(days,))
+            count=cur.rowcount
+    return int(count)
+
+def cleanup_old_suggestions(db_cursor,days=365,dry_run=True):
+    days=max(30,min(3650,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT COUNT(*) FROM ce_suggestions WHERE status IN ('accepted','rejected') AND created_at<NOW()-(%s * INTERVAL '1 day')",(days,))
+        count=cur.fetchone()[0]
+        if not dry_run:
+            cur.execute("DELETE FROM ce_suggestions WHERE status IN ('accepted','rejected') AND created_at<NOW()-(%s * INTERVAL '1 day')",(days,))
+            count=cur.rowcount
+    return int(count)
+
+def cleanup_expired_sessions(db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("DELETE FROM gc_sessions WHERE expires_at<NOW()")
+        return cur.rowcount
+
+def vacuum_analyze_recommended_tables(db_cursor):
+    # VACUUM cannot run inside the transactional db_cursor context. Return
+    # maintenance guidance rather than issuing an unsafe command here.
+    return ["hub_wallets","hub_inventory","ce_votes","ce_suggestions","mt_reminders","gc_scores"]
+
+def get_maintenance_history(db_cursor,limit=20):
+    limit=max(1,min(100,int(limit)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT id,task,started_at,finished_at,deleted_rows,status,detail FROM bot_maintenance_runs ORDER BY id DESC LIMIT %s",(limit,))
+        return cur.fetchall()
+
+def run_retention_cleanup(db_cursor,dry_run=True):
+    ensure_maintenance_schema(db_cursor)
+    results={}
+    jobs=(("reminders",cleanup_old_reminders),("suggestions",cleanup_old_suggestions),("game_sessions",cleanup_expired_sessions))
+    for name,job in jobs:
+        started=datetime.now(timezone.utc)
+        try:
+            deleted=job(db_cursor,dry_run=dry_run) if name!="game_sessions" else (0 if dry_run else job(db_cursor))
+            status="preview" if dry_run else "completed"
+            record_run(db_cursor,name,status,deleted,"dry-run" if dry_run else "retention policy")
+            results[name]={"deleted":deleted,"status":status}
+        except Exception as exc:
+            logger.exception("Retention task failed: %s",name)
+            record_run(db_cursor,name,"failed",0,type(exc).__name__)
+            results[name]={"deleted":0,"status":"failed","error":type(exc).__name__}
+    return results
+
+def format_maintenance_report(results):
+    lines=[]
+    for name,result in results.items():
+        lines.append(f"{name}: {result.get('status')} · {result.get('deleted',0)} kayıt")
+    return "\n".join(lines) or "Bakım görevi yok."
+
+def register_maintenance(client,db_cursor,interval_hours=24):
+    import asyncio
+    ensure_maintenance_schema(db_cursor)
+    @client.listen("on_ready")
+    async def _start_maintenance():
+        if getattr(client,"_maintenance_started",False): return
+        client._maintenance_started=True
+        async def loop():
+            await client.wait_until_ready()
+            while not client.is_closed():
+                try:
+                    await asyncio.to_thread(run_retention_cleanup,db_cursor,False)
+                    await asyncio.sleep(max(1,int(interval_hours))*3600)
+                except asyncio.CancelledError: raise
+                except Exception:
+                    logger.exception("Database maintenance loop failed")
+                    await asyncio.sleep(3600)
+        client.loop.create_task(loop())
+    return True
+
+
+# ===== INLINE: developer_tools.py =====
+"""Runtime extension registry and safe startup diagnostics."""
+import importlib
+import logging
+import time
+from dataclasses import dataclass
+
+logger=logging.getLogger("discord_bot.extensions")
+@dataclass
+class ExtensionResult:
+    name:str
+    loaded:bool
+    elapsed_ms:float
+    error:str=""
+class ExtensionRegistry:
+    def __init__(self):
+        self.results={}
+        self.started_at=time.monotonic()
+    def record(self,result):
+        self.results[result.name]=result
+    def summary(self):
+        loaded=sum(1 for result in self.results.values() if result.loaded)
+        failed=len(self.results)-loaded
+        return {"loaded":loaded,"failed":failed,"total":len(self.results),"uptime":time.monotonic()-self.started_at}
+    def failures(self):
+        return [result for result in self.results.values() if not result.loaded]
+def load_extension_module(name,register_function,*args,**kwargs):
+    started=time.perf_counter()
+    try:
+        module=importlib.import_module(name)
+        register=getattr(module,register_function)
+        value=register(*args,**kwargs)
+        result=ExtensionResult(name,True,(time.perf_counter()-started)*1000)
+        logger.info("Extension loaded: %s",name)
+        return result,value
+    except Exception as exc:
+        result=ExtensionResult(name,False,(time.perf_counter()-started)*1000,type(exc).__name__)
+        logger.exception("Extension failed: %s",name)
+        return result,None
+def load_extensions(registry,specifications):
+    values={}
+    for spec in specifications:
+        result,value=load_extension_module(spec["module"],spec["register"],*spec.get("args",()),**spec.get("kwargs",{}))
+        registry.record(result)
+        values[spec["module"]]=value
+    return values
+def format_extension_report(registry):
+    lines=[]
+    for name,result in sorted(registry.results.items()):
+        state="OK" if result.loaded else "FAILED"
+        lines.append(f"{state} {name} {result.elapsed_ms:.1f}ms {result.error}")
+    summary=registry.summary()
+    lines.append(f"Loaded {summary['loaded']}/{summary['total']}; failed {summary['failed']}")
+    return "\n".join(lines)
+def validate_extension_spec(spec):
+    if not isinstance(spec,dict): raise TypeError("Extension spec must be a dict.")
+    module=str(spec.get("module",""))
+    register=str(spec.get("register",""))
+    if not module.isidentifier() or not register.isidentifier(): raise ValueError("Invalid extension identifier.")
+    return {"module":module,"register":register,"args":tuple(spec.get("args",())),"kwargs":dict(spec.get("kwargs",{}))}
+def build_extension_plan(specifications):
+    plan=[]
+    seen=set()
+    for raw in specifications:
+        spec=validate_extension_spec(raw)
+        if spec["module"] in seen: raise ValueError(f"Duplicate extension: {spec['module']}")
+        seen.add(spec["module"])
+        plan.append(spec)
+    return plan
+def extension_health(registry):
+    failures=registry.failures()
+    return {"healthy":not failures,"failed_names":[item.name for item in failures],"summary":registry.summary()}
+def assert_extensions_healthy(registry):
+    failures=registry.failures()
+    if failures:
+        raise RuntimeError("Failed extensions: "+", ".join(item.name for item in failures))
+def get_extension_result(registry,name):
+    return registry.results.get(name)
+def list_extension_results(registry):
+    return [registry.results[key] for key in sorted(registry.results)]
+def make_extension_registry():
+    return ExtensionRegistry()
+
+
+# ===== INLINE: economy_extensions.py =====
+"""Economy convenience subcommands attached to the reputation group."""
+import discord
+from discord import app_commands
+def register_economy_extensions(tree,client,db_cursor):
+    group=tree.get_command("itibar")
+    if group is None: raise RuntimeError("itibar grubu bulunamadı")
+    @group.command(name="jetonhediye",description="Bir üyeye küçük bir jeton hediyesi gönder.")
+    async def gift(interaction:discord.Interaction,uye:discord.Member,miktar:app_commands.Range[int,1,500],mesaj:str=""):
+        if uye.bot or uye.id==interaction.user.id: return await interaction.response.send_message("Kendine veya botlara hediye gönderemezsin.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE hub_wallets SET coins=coins-%s WHERE guild_id=%s AND user_id=%s AND coins >= %s RETURNING coins",(miktar,interaction.guild_id,interaction.user.id,miktar))
+            sender=cur.fetchone()
+            if not sender: return await interaction.response.send_message("Yeterli jetonun yok.",ephemeral=True)
+            cur.execute("INSERT INTO hub_wallets(guild_id,user_id,coins,total_earned) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET coins=hub_wallets.coins+EXCLUDED.coins,total_earned=hub_wallets.total_earned+EXCLUDED.total_earned",(interaction.guild_id,uye.id,miktar,miktar))
+        await interaction.response.send_message(f"🎁 {uye.mention} kullanıcısına {miktar} jeton hediye ettin. {mesaj[:120]}",allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+    @group.command(name="jetongecmis",description="Son jeton transferlerini göster.")
+    async def transfers(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT sender_id,receiver_id,amount,created_at FROM hub_transfers WHERE guild_id=%s AND (sender_id=%s OR receiver_id=%s) ORDER BY id DESC LIMIT 10",(interaction.guild_id,interaction.user.id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Transfer geçmişin boş.",ephemeral=True)
+        lines=[]
+        for sender,receiver,amount,created in rows:
+            direction="Gönderdin" if sender==interaction.user.id else "Aldın"
+            lines.append(f"• {direction}: {amount} jeton · {created:%d.%m.%Y}")
+        await interaction.response.send_message("💸 **Transfer geçmişi**\n"+"\n".join(lines),ephemeral=True)
+    return True
+
+
+# ===== INLINE: event_attendance.py =====
+"""Event attendance records and check-in utility."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS ea_checkins(event_id BIGINT NOT NULL REFERENCES ce_events(id) ON DELETE CASCADE,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,checked_in_at TIMESTAMPTZ DEFAULT NOW(),checked_by BIGINT,PRIMARY KEY(event_id,user_id));
+"""
+def ensure_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+def check_in(db_cursor,guild_id,event_id,user_id,checked_by=None):
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO ea_checkins(event_id,guild_id,user_id,checked_by) SELECT id,%s,%s,%s FROM ce_events WHERE id=%s AND guild_id=%s AND starts_at<=NOW()+INTERVAL '30 minutes' ON CONFLICT DO NOTHING RETURNING user_id",(guild_id,user_id,checked_by,event_id,guild_id))
+        return cur.fetchone() is not None
+def list_checkins(db_cursor,guild_id,event_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT user_id,checked_in_at,checked_by FROM ea_checkins WHERE guild_id=%s AND event_id=%s ORDER BY checked_in_at",(guild_id,event_id))
+        return cur.fetchall()
+def checkin_count(db_cursor,guild_id,event_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT COUNT(*) FROM ea_checkins WHERE guild_id=%s AND event_id=%s",(guild_id,event_id))
+        return cur.fetchone()[0]
+def register_event_attendance(tree,client,db_cursor):
+    ensure_schema(db_cursor)
+    group=tree.get_command("etkinlik")
+    if group is None: raise RuntimeError("etkinlik grubu bulunamadı")
+    @group.command(name="yoklama",description="Başlamış veya yaklaşan etkinlik için katılım yoklaması.")
+    async def checkin(interaction:discord.Interaction,etkinlik_id:int):
+        ok=check_in(db_cursor,interaction.guild_id,etkinlik_id,interaction.user.id,interaction.user.id)
+        if not ok: return await interaction.response.send_message("Etkinlik bulunamadı, henüz başlamadı veya yoklaman zaten alınmış.",ephemeral=True)
+        await interaction.response.send_message("✅ Katılımın kaydedildi.",ephemeral=True)
+    @group.command(name="yoklama_listesi",description="Etkinliğin yoklama listesini göster.")
+    @discord.app_commands.checks.has_permissions(manage_events=True)
+    async def checkin_list(interaction:discord.Interaction,etkinlik_id:int):
+        rows=list_checkins(db_cursor,interaction.guild_id,etkinlik_id)
+        if not rows: return await interaction.response.send_message("Yoklama kaydı yok.",ephemeral=True)
+        lines=[f"• <@{uid}> — {when:%d.%m %H:%M}" for uid,when,actor in rows]
+        await interaction.response.send_message(f"Katılım: {len(rows)}\n"+"\n".join(lines),ephemeral=True)
+    return True
+
+
+# ===== INLINE: event_rsvp.py =====
+"""RSVP management for events already created by community_events."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS er_rsvps(event_id BIGINT NOT NULL REFERENCES ce_events(id) ON DELETE CASCADE,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,status TEXT NOT NULL CHECK(status IN ('yes','no','maybe')),updated_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(event_id,user_id));
+CREATE INDEX IF NOT EXISTS er_event_status ON er_rsvps(guild_id,event_id,status);
+"""
+def register_event_rsvp(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("etkinlik")
+    if group is None: raise RuntimeError("etkinlik komut grubu bulunamadı")
+    @group.command(name="katil",description="Bir etkinliğe katılım durumunu bildir.")
+    async def rsvp(interaction:discord.Interaction,etkinlik_id:int,durum:str):
+        if durum not in {"yes","no","maybe"}: return await interaction.response.send_message("Durum yes, no veya maybe olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,starts_at FROM ce_events WHERE id=%s AND guild_id=%s",(etkinlik_id,interaction.guild_id))
+            event=cur.fetchone()
+            if not event: return await interaction.response.send_message("Etkinlik bulunamadı.",ephemeral=True)
+            if event[1].timestamp()<=discord.utils.utcnow().timestamp(): return await interaction.response.send_message("Başlamış etkinliğe katılım değiştirilemez.",ephemeral=True)
+            cur.execute("INSERT INTO er_rsvps(event_id,guild_id,user_id,status) VALUES(%s,%s,%s,%s) ON CONFLICT(event_id,user_id) DO UPDATE SET status=EXCLUDED.status,updated_at=NOW()",(etkinlik_id,interaction.guild_id,interaction.user.id,durum))
+        labels={"yes":"Katılıyorum","no":"Katılmıyorum","maybe":"Belki"}
+        await interaction.response.send_message(f"{event[0]} için durumun: **{labels[durum]}**",ephemeral=True)
+    @group.command(name="katilimcilar",description="Etkinliğin katılım listesini göster.")
+    async def attendees(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status,COUNT(*) FROM er_rsvps WHERE guild_id=%s AND event_id=%s GROUP BY status",(interaction.guild_id,etkinlik_id))
+            counts=dict(cur.fetchall())
+            cur.execute("SELECT user_id,status FROM er_rsvps WHERE guild_id=%s AND event_id=%s ORDER BY updated_at DESC LIMIT 40",(interaction.guild_id,etkinlik_id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz katılım yanıtı yok.",ephemeral=True)
+        lines=[f"• <@{uid}> — {status}" for uid,status in rows]
+        embed=discord.Embed(title=f"Etkinlik #{etkinlik_id} katılımcıları",description="\n".join(lines),color=discord.Color.green())
+        embed.add_field(name="Katılıyor",value=str(counts.get("yes",0)))
+        embed.add_field(name="Belki",value=str(counts.get("maybe",0)))
+        embed.add_field(name="Katılmıyor",value=str(counts.get("no",0)))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    return True
+
+
+# ===== INLINE: event_tools_extensions.py =====
+"""Extra event calendar utilities."""
+import discord
+from discord import app_commands
+def register_event_tools_extensions(tree,client,db_cursor):
+    group=tree.get_command("etkinlik")
+    if group is None: raise RuntimeError("etkinlik grubu bulunamadı")
+    @group.command(name="sil",description="Kendi oluşturduğun etkinliği sil.")
+    async def delete_event(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM ce_events WHERE id=%s AND guild_id=%s AND (owner_id=%s OR %s=TRUE) RETURNING title",(etkinlik_id,interaction.guild_id,interaction.user.id,interaction.user.guild_permissions.manage_guild))
+            row=cur.fetchone()
+        await interaction.response.send_message(f"{row[0]} etkinliği silindi." if row else "Etkinlik bulunamadı veya yetkin yok.",ephemeral=True)
+    @group.command(name="duzenle",description="Kendi etkinliğinin açıklamasını güncelle.")
+    async def edit_event(interaction:discord.Interaction,etkinlik_id:int,aciklama:str):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE ce_events SET details=%s WHERE id=%s AND guild_id=%s AND (owner_id=%s OR %s=TRUE) AND starts_at>NOW() RETURNING title",(aciklama[:1000],etkinlik_id,interaction.guild_id,interaction.user.id,interaction.user.guild_permissions.manage_guild))
+            row=cur.fetchone()
+        await interaction.response.send_message(f"{row[0]} etkinliği güncellendi." if row else "Etkinlik bulunamadı veya düzenleme yetkin yok.",ephemeral=True)
+    @group.command(name="yaklasan",description="Önümüzdeki 30 gün içindeki etkinlikleri listeler.")
+    async def upcoming(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,starts_at FROM ce_events WHERE guild_id=%s AND starts_at BETWEEN NOW() AND NOW()+INTERVAL '30 days' ORDER BY starts_at LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Önümüzdeki 30 günde etkinlik yok.",ephemeral=True)
+        lines=[f"#{i} **{title}** — {discord.utils.format_dt(starts,style='R')}" for i,title,starts in rows]
+        await interaction.response.send_message("📅 **Yaklaşan etkinlikler**\n"+"\n".join(lines),ephemeral=True)
+    return True
+
+
+# ===== INLINE: event_waitlist.py =====
+"""Waitlists for popular community events."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS ew_waitlist(event_id BIGINT NOT NULL REFERENCES ce_events(id) ON DELETE CASCADE,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,position BIGSERIAL,joined_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(event_id,user_id));
+"""
+def register_event_waitlist(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("etkinlik")
+    if group is None: raise RuntimeError("etkinlik grubu bulunamadı")
+    @group.command(name="bekleme_listesi",description="Bir etkinliğin bekleme listesine katıl.")
+    async def join(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,starts_at FROM ce_events WHERE id=%s AND guild_id=%s",(etkinlik_id,interaction.guild_id))
+            event=cur.fetchone()
+            if not event: return await interaction.response.send_message("Etkinlik bulunamadı.",ephemeral=True)
+            if event[1]<=discord.utils.utcnow(): return await interaction.response.send_message("Etkinlik başlamış.",ephemeral=True)
+            cur.execute("INSERT INTO ew_waitlist(event_id,guild_id,user_id) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING position",(etkinlik_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message(f"Bekleme listesine {'eklendi. Sıra numaran: '+str(row[0]) if row else 'zaten kayıtlısın.'}",ephemeral=True)
+    @group.command(name="bekleme_sil",description="Etkinliğin bekleme listesinden ayrıl.")
+    async def leave(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM ew_waitlist WHERE event_id=%s AND guild_id=%s AND user_id=%s RETURNING user_id",(etkinlik_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Bekleme listesinden ayrıldın." if row else "Bekleme kaydın yok.",ephemeral=True)
+    @group.command(name="bekleme_goster",description="Etkinliğin bekleme listesini göster.")
+    @app_commands.checks.has_permissions(manage_events=True)
+    async def show(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,position FROM ew_waitlist WHERE event_id=%s AND guild_id=%s ORDER BY position LIMIT 30",(etkinlik_id,interaction.guild_id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bekleme listesi boş.",ephemeral=True)
+        await interaction.response.send_message("\n".join(f"{i}. <@{uid}>" for uid,i in rows),ephemeral=True)
+    return True
+
+
+# ===== INLINE: feature_metrics.py =====
+"""Low-overhead in-memory metrics for feature usage."""
+from collections import Counter,deque
+from datetime import datetime,timezone
+import threading
+import time
+class FeatureMetrics:
+    def __init__(self,max_samples=10000):
+        self.max_samples=max(100,int(max_samples))
+        self._lock=threading.RLock()
+        self._counts=Counter()
+        self._durations={}
+        self._events=deque(maxlen=self.max_samples)
+    def increment(self,feature,amount=1,guild_id=None):
+        key=str(feature)[:80]
+        with self._lock:
+            self._counts[key]+=int(amount)
+            self._events.append((time.time(),key,guild_id))
+            return self._counts[key]
+    def observe(self,feature,duration):
+        key=str(feature)[:80]
+        value=max(0.0,float(duration))
+        with self._lock:
+            values=self._durations.setdefault(key,deque(maxlen=1000))
+            values.append(value)
+    def count(self,feature):
+        with self._lock: return self._counts.get(str(feature),0)
+    def snapshot(self):
+        with self._lock:
+            return {"counts":dict(self._counts),"durations":{key:{"samples":len(values),"average":sum(values)/len(values) if values else 0,"max":max(values) if values else 0} for key,values in self._durations.items()},"events":len(self._events),"created_at":datetime.now(timezone.utc).isoformat()}
+    def reset(self):
+        with self._lock:
+            self._counts.clear(); self._durations.clear(); self._events.clear()
+    def recent_events(self,limit=100):
+        limit=max(1,min(1000,int(limit)))
+        with self._lock: return list(self._events)[-limit:]
+    def top_features(self,limit=10):
+        limit=max(1,min(50,int(limit)))
+        with self._lock: return self._counts.most_common(limit)
+    def guild_usage(self,guild_id):
+        with self._lock:
+            return sum(1 for _,_,gid in self._events if gid==guild_id)
+def attach_metrics(client):
+    metrics=FeatureMetrics()
+    client.feature_metrics=metrics
+    @client.listen("on_app_command_completion")
+    async def _count_command(interaction,command):
+        metrics.increment("command:"+command.qualified_name,guild_id=interaction.guild_id)
+    @client.listen("on_message")
+    async def _count_message(message):
+        if message.guild and not message.author.bot: metrics.increment("message",guild_id=message.guild.id)
+    @client.listen("on_voice_state_update")
+    async def _count_voice(member,before,after):
+        if before.channel!=after.channel: metrics.increment("voice_change",guild_id=member.guild.id)
+    return metrics
+def metrics_text(metrics):
+    snapshot=metrics.snapshot()
+    lines=[]
+    for name,count in sorted(snapshot["counts"].items(),key=lambda item:item[1],reverse=True):
+        lines.append(f"{name}: {count}")
+    return "\n".join(lines) or "Henüz metrik yok."
+
+
+# ===== INLINE: game_question_bank.py =====
+"""Large original arithmetic question bank for repeatable quiz sessions.
+Each item is (question, four answer labels, correct option index).
+"""
+QUESTIONS = (
+    ("60 - 28 işleminin sonucu kaçtır?", ("33", "30", "37", "32"), 3),
+    ("45 × 61 işleminin sonucu kaçtır?", ("2743", "2750", "2745", "2746"), 2),
+    ("434 ÷ 62 işleminin sonucu kaçtır?", ("12", "7", "8", "5"), 1),
+    ("79 sayısının %36 değeri kaçtır?", ("28.44", "38.44", "18.44", "48.44"), 0),
+    ("96 + 65 işleminin sonucu kaçtır?", ("162", "159", "166", "161"), 3),
+    ("124 - 113 işleminin sonucu kaçtır?", ("9", "16", "11", "12"), 2),
+    ("130 × 40 işleminin sonucu kaçtır?", ("5205", "5200", "5201", "5198"), 1),
+    ("10143 ÷ 147 işleminin sonucu kaçtır?", ("69", "79", "59", "89"), 0),
+    ("27 sayısının %15 değeri kaçtır?", ("5.05", "2.05", "9.05", "4.05"), 3),
+    ("44 + 44 işleminin sonucu kaçtır?", ("86", "93", "88", "89"), 2),
+    ("134 - 61 işleminin sonucu kaçtır?", ("78", "73", "74", "71"), 1),
+    ("78 × 19 işleminin sonucu kaçtır?", ("1482", "1492", "1472", "1502"), 0),
+    ("4560 ÷ 95 işleminin sonucu kaçtır?", ("49", "46", "53", "48"), 3),
+    ("112 sayısının %77 değeri kaçtır?", ("84.24", "91.24", "86.24", "87.24"), 2),
+    ("129 + 23 işleminin sonucu kaçtır?", ("157", "152", "153", "150"), 1),
+    ("198 - 146 işleminin sonucu kaçtır?", ("52", "62", "42", "72"), 0),
+    ("26 × 81 işleminin sonucu kaçtır?", ("2107", "2104", "2111", "2106"), 3),
+    ("1161 ÷ 43 işleminin sonucu kaçtır?", ("25", "32", "27", "28"), 2),
+    ("60 sayısının %56 değeri kaçtır?", ("38.6", "33.6", "34.6", "31.6"), 1),
+    ("77 + 85 işleminin sonucu kaçtır?", ("162", "172", "152", "182"), 0),
+    ("125 - 94 işleminin sonucu kaçtır?", ("32", "29", "36", "31"), 3),
+    ("111 × 60 işleminin sonucu kaçtır?", ("6658", "6665", "6660", "6661"), 2),
+    ("768 ÷ 128 işleminin sonucu kaçtır?", ("11", "6", "7", "4"), 1),
+    ("145 sayısının %35 değeri kaçtır?", ("50.75", "60.75", "40.75", "70.75"), 0),
+    ("25 + 64 işleminin sonucu kaçtır?", ("90", "87", "94", "89"), 3),
+    ("52 - 42 işleminin sonucu kaçtır?", ("8", "15", "10", "11"), 2),
+    ("59 × 39 işleminin sonucu kaçtır?", ("2306", "2301", "2302", "2299"), 1),
+    ("5168 ÷ 76 işleminin sonucu kaçtır?", ("68", "78", "58", "88"), 0),
+    ("93 sayısının %14 değeri kaçtır?", ("14.02", "11.02", "18.02", "13.02"), 3),
+    ("110 + 43 işleminin sonucu kaçtır?", ("151", "158", "153", "154"), 2),
+    ("199 - 127 işleminin sonucu kaçtır?", ("77", "72", "73", "70"), 1),
+    ("144 × 18 işleminin sonucu kaçtır?", ("2592", "2602", "2582", "2612"), 0),
+    ("1128 ÷ 24 işleminin sonucu kaçtır?", ("48", "45", "52", "47"), 3),
+    ("41 sayısının %76 değeri kaçtır?", ("29.16", "36.16", "31.16", "32.16"), 2),
+    ("58 + 22 işleminin sonucu kaçtır?", ("85", "80", "81", "78"), 1),
+    ("126 - 75 işleminin sonucu kaçtır?", ("51", "61", "41", "71"), 0),
+    ("92 × 80 işleminin sonucu kaçtır?", ("7361", "7358", "7365", "7360"), 3),
+    ("2834 ÷ 109 işleminin sonucu kaçtır?", ("24", "31", "26", "27"), 2),
+    ("126 sayısının %55 değeri kaçtır?", ("74.3", "69.3", "70.3", "67.3"), 1),
+    ("143 + 84 işleminin sonucu kaçtır?", ("227", "237", "217", "247"), 0),
+    ("53 - 23 işleminin sonucu kaçtır?", ("31", "28", "35", "30"), 3),
+    ("40 × 59 işleminin sonucu kaçtır?", ("2358", "2365", "2360", "2361"), 2),
+    ("285 ÷ 57 işleminin sonucu kaçtır?", ("10", "5", "6", "3"), 1),
+    ("74 sayısının %34 değeri kaçtır?", ("25.16", "35.16", "15.16", "45.16"), 0),
+    ("91 + 63 işleminin sonucu kaçtır?", ("155", "152", "159", "154"), 3),
+    ("117 - 108 işleminin sonucu kaçtır?", ("7", "14", "9", "10"), 2),
+    ("125 × 38 işleminin sonucu kaçtır?", ("4755", "4750", "4751", "4748"), 1),
+    ("9514 ÷ 142 işleminin sonucu kaçtır?", ("67", "77", "57", "87"), 0),
+    ("22 sayısının %13 değeri kaçtır?", ("3.86", "0.8599999999999999", "7.859999999999999", "2.86"), 3),
+    ("39 + 42 işleminin sonucu kaçtır?", ("79", "86", "81", "82"), 2),
+    ("127 - 56 işleminin sonucu kaçtır?", ("76", "71", "72", "69"), 1),
+    ("73 × 17 işleminin sonucu kaçtır?", ("1241", "1251", "1231", "1261"), 0),
+    ("4140 ÷ 90 işleminin sonucu kaçtır?", ("47", "44", "51", "46"), 3),
+    ("107 sayısının %75 değeri kaçtır?", ("78.25", "85.25", "80.25", "81.25"), 2),
+    ("124 + 21 işleminin sonucu kaçtır?", ("150", "145", "146", "143"), 1),
+    ("191 - 141 işleminin sonucu kaçtır?", ("50", "60", "40", "70"), 0),
+    ("21 × 79 işleminin sonucu kaçtır?", ("1660", "1657", "1664", "1659"), 3),
+    ("950 ÷ 38 işleminin sonucu kaçtır?", ("23", "30", "25", "26"), 2),
+    ("55 sayısının %54 değeri kaçtır?", ("34.7", "29.7", "30.7", "27.7"), 1),
+    ("72 + 83 işleminin sonucu kaçtır?", ("155", "165", "145", "175"), 0),
+    ("118 - 89 işleminin sonucu kaçtır?", ("30", "27", "34", "29"), 3),
+    ("106 × 58 işleminin sonucu kaçtır?", ("6146", "6153", "6148", "6149"), 2),
+    ("492 ÷ 123 işleminin sonucu kaçtır?", ("9", "4", "5", "2"), 1),
+    ("140 sayısının %33 değeri kaçtır?", ("46.2", "56.2", "36.2", "66.2"), 0),
+    ("20 + 62 işleminin sonucu kaçtır?", ("83", "80", "87", "82"), 3),
+    ("45 - 37 işleminin sonucu kaçtır?", ("6", "13", "8", "9"), 2),
+    ("54 × 37 işleminin sonucu kaçtır?", ("2003", "1998", "1999", "1996"), 1),
+    ("4686 ÷ 71 işleminin sonucu kaçtır?", ("66", "76", "56", "86"), 0),
+    ("88 sayısının %12 değeri kaçtır?", ("11.56", "8.56", "15.56", "10.56"), 3),
+    ("105 + 41 işleminin sonucu kaçtır?", ("144", "151", "146", "147"), 2),
+    ("192 - 122 işleminin sonucu kaçtır?", ("75", "70", "71", "68"), 1),
+    ("139 × 16 işleminin sonucu kaçtır?", ("2224", "2234", "2214", "2244"), 0),
+    ("855 ÷ 19 işleminin sonucu kaçtır?", ("46", "43", "50", "45"), 3),
+    ("36 sayısının %74 değeri kaçtır?", ("24.64", "31.64", "26.64", "27.64"), 2),
+    ("53 + 20 işleminin sonucu kaçtır?", ("78", "73", "74", "71"), 1),
+    ("119 - 70 işleminin sonucu kaçtır?", ("49", "59", "39", "69"), 0),
+    ("87 × 78 işleminin sonucu kaçtır?", ("6787", "6784", "6791", "6786"), 3),
+    ("2496 ÷ 104 işleminin sonucu kaçtır?", ("22", "29", "24", "25"), 2),
+    ("121 sayısının %53 değeri kaçtır?", ("69.13", "64.13", "65.13", "62.129999999999995"), 1),
+    ("138 + 82 işleminin sonucu kaçtır?", ("220", "230", "210", "240"), 0),
+    ("46 - 18 işleminin sonucu kaçtır?", ("29", "26", "33", "28"), 3),
+    ("35 × 57 işleminin sonucu kaçtır?", ("1993", "2000", "1995", "1996"), 2),
+    ("156 ÷ 52 işleminin sonucu kaçtır?", ("8", "3", "4", "1"), 1),
+    ("69 sayısının %32 değeri kaçtır?", ("22.08", "32.08", "12.079999999999998", "42.08"), 0),
+    ("86 + 61 işleminin sonucu kaçtır?", ("148", "145", "152", "147"), 3),
+    ("110 - 103 işleminin sonucu kaçtır?", ("5", "12", "7", "8"), 2),
+    ("120 × 36 işleminin sonucu kaçtır?", ("4325", "4320", "4321", "4318"), 1),
+    ("8905 ÷ 137 işleminin sonucu kaçtır?", ("65", "75", "55", "85"), 0),
+    ("17 sayısının %11 değeri kaçtır?", ("2.87", "-0.1299999999999999", "6.87", "1.87"), 3),
+    ("34 + 40 işleminin sonucu kaçtır?", ("72", "79", "74", "75"), 2),
+    ("120 - 51 işleminin sonucu kaçtır?", ("74", "69", "70", "67"), 1),
+    ("68 × 15 işleminin sonucu kaçtır?", ("1020", "1030", "1010", "1040"), 0),
+    ("3740 ÷ 85 işleminin sonucu kaçtır?", ("45", "42", "49", "44"), 3),
+    ("102 sayısının %73 değeri kaçtır?", ("72.46", "79.46", "74.46", "75.46"), 2),
+    ("119 + 19 işleminin sonucu kaçtır?", ("143", "138", "139", "136"), 1),
+    ("184 - 136 işleminin sonucu kaçtır?", ("48", "58", "38", "68"), 0),
+    ("16 × 77 işleminin sonucu kaçtır?", ("1233", "1230", "1237", "1232"), 3),
+    ("759 ÷ 33 işleminin sonucu kaçtır?", ("21", "28", "23", "24"), 2),
+    ("50 sayısının %52 değeri kaçtır?", ("31", "26", "27", "24"), 1),
+    ("67 + 81 işleminin sonucu kaçtır?", ("148", "158", "138", "168"), 0),
+    ("111 - 84 işleminin sonucu kaçtır?", ("28", "25", "32", "27"), 3),
+    ("101 × 56 işleminin sonucu kaçtır?", ("5654", "5661", "5656", "5657"), 2),
+    ("10030 ÷ 118 işleminin sonucu kaçtır?", ("90", "85", "86", "83"), 1),
+    ("135 sayısının %31 değeri kaçtır?", ("41.85", "51.85", "31.85", "61.85"), 0),
+    ("15 + 60 işleminin sonucu kaçtır?", ("76", "73", "80", "75"), 3),
+    ("38 - 32 işleminin sonucu kaçtır?", ("4", "11", "6", "7"), 2),
+    ("49 × 35 işleminin sonucu kaçtır?", ("1720", "1715", "1716", "1713"), 1),
+    ("4224 ÷ 66 işleminin sonucu kaçtır?", ("64", "74", "54", "84"), 0),
+    ("83 sayısının %10 değeri kaçtır?", ("9.3", "6.300000000000001", "13.3", "8.3"), 3),
+    ("100 + 39 işleminin sonucu kaçtır?", ("137", "144", "139", "140"), 2),
+    ("185 - 117 işleminin sonucu kaçtır?", ("73", "68", "69", "66"), 1),
+    ("134 × 14 işleminin sonucu kaçtır?", ("1876", "1886", "1866", "1896"), 0),
+    ("602 ÷ 14 işleminin sonucu kaçtır?", ("44", "41", "48", "43"), 3),
+    ("31 sayısının %72 değeri kaçtır?", ("20.32", "27.32", "22.32", "23.32"), 2),
+    ("48 + 18 işleminin sonucu kaçtır?", ("71", "66", "67", "64"), 1),
+    ("112 - 65 işleminin sonucu kaçtır?", ("47", "57", "37", "67"), 0),
+    ("82 × 76 işleminin sonucu kaçtır?", ("6233", "6230", "6237", "6232"), 3),
+    ("2178 ÷ 99 işleminin sonucu kaçtır?", ("20", "27", "22", "23"), 2),
+    ("116 sayısının %51 değeri kaçtır?", ("64.16", "59.16", "60.16", "57.16"), 1),
+    ("133 + 80 işleminin sonucu kaçtır?", ("213", "223", "203", "233"), 0),
+    ("39 - 13 işleminin sonucu kaçtır?", ("27", "24", "31", "26"), 3),
+    ("30 × 55 işleminin sonucu kaçtır?", ("1648", "1655", "1650", "1651"), 2),
+    ("3948 ÷ 47 işleminin sonucu kaçtır?", ("89", "84", "85", "82"), 1),
+    ("64 sayısının %30 değeri kaçtır?", ("19.2", "29.2", "9.2", "39.2"), 0),
+    ("81 + 59 işleminin sonucu kaçtır?", ("141", "138", "145", "140"), 3),
+    ("103 - 98 işleminin sonucu kaçtır?", ("3", "10", "5", "6"), 2),
+    ("115 × 34 işleminin sonucu kaçtır?", ("3915", "3910", "3911", "3908"), 1),
+    ("8316 ÷ 132 işleminin sonucu kaçtır?", ("63", "73", "53", "83"), 0),
+    ("12 sayısının %9 değeri kaçtır?", ("2.08", "-0.9199999999999999", "6.08", "1.08"), 3),
+    ("29 + 38 işleminin sonucu kaçtır?", ("65", "72", "67", "68"), 2),
+    ("113 - 46 işleminin sonucu kaçtır?", ("72", "67", "68", "65"), 1),
+    ("63 × 13 işleminin sonucu kaçtır?", ("819", "829", "809", "839"), 0),
+    ("3360 ÷ 80 işleminin sonucu kaçtır?", ("43", "40", "47", "42"), 3),
+    ("97 sayısının %71 değeri kaçtır?", ("66.87", "73.87", "68.87", "69.87"), 2),
+    ("114 + 17 işleminin sonucu kaçtır?", ("136", "131", "132", "129"), 1),
+    ("177 - 131 işleminin sonucu kaçtır?", ("46", "56", "36", "66"), 0),
+    ("11 × 75 işleminin sonucu kaçtır?", ("826", "823", "830", "825"), 3),
+    ("588 ÷ 28 işleminin sonucu kaçtır?", ("19", "26", "21", "22"), 2),
+    ("45 sayısının %50 değeri kaçtır?", ("27.5", "22.5", "23.5", "20.5"), 1),
+    ("62 + 79 işleminin sonucu kaçtır?", ("141", "151", "131", "161"), 0),
+    ("104 - 79 işleminin sonucu kaçtır?", ("26", "23", "30", "25"), 3),
+    ("96 × 54 işleminin sonucu kaçtır?", ("5182", "5189", "5184", "5185"), 2),
+    ("9379 ÷ 113 işleminin sonucu kaçtır?", ("88", "83", "84", "81"), 1),
+    ("130 sayısının %29 değeri kaçtır?", ("37.7", "47.7", "27.700000000000003", "57.7"), 0),
+    ("147 + 58 işleminin sonucu kaçtır?", ("206", "203", "210", "205"), 3),
+    ("31 - 27 işleminin sonucu kaçtır?", ("2", "9", "4", "5"), 2),
+    ("44 × 33 işleminin sonucu kaçtır?", ("1457", "1452", "1453", "1450"), 1),
+    ("3782 ÷ 61 işleminin sonucu kaçtır?", ("62", "72", "52", "82"), 0),
+    ("78 sayısının %8 değeri kaçtır?", ("7.24", "4.24", "11.24", "6.24"), 3),
+    ("95 + 37 işleminin sonucu kaçtır?", ("130", "137", "132", "133"), 2),
+    ("178 - 112 işleminin sonucu kaçtır?", ("71", "66", "67", "64"), 1),
+    ("129 × 12 işleminin sonucu kaçtır?", ("1548", "1558", "1538", "1568"), 0),
+    ("5986 ÷ 146 işleminin sonucu kaçtır?", ("42", "39", "46", "41"), 3),
+    ("26 sayısının %70 değeri kaçtır?", ("16.2", "23.2", "18.2", "19.2"), 2),
+    ("43 + 16 işleminin sonucu kaçtır?", ("64", "59", "60", "57"), 1),
+    ("105 - 60 işleminin sonucu kaçtır?", ("45", "55", "35", "65"), 0),
+    ("77 × 74 işleminin sonucu kaçtır?", ("5699", "5696", "5703", "5698"), 3),
+    ("1880 ÷ 94 işleminin sonucu kaçtır?", ("18", "25", "20", "21"), 2),
+    ("111 sayısının %49 değeri kaçtır?", ("59.39", "54.39", "55.39", "52.39"), 1),
+    ("128 + 78 işleminin sonucu kaçtır?", ("206", "216", "196", "226"), 0),
+    ("169 - 145 işleminin sonucu kaçtır?", ("25", "22", "29", "24"), 3),
+    ("25 × 53 işleminin sonucu kaçtır?", ("1323", "1330", "1325", "1326"), 2),
+    ("3444 ÷ 42 işleminin sonucu kaçtır?", ("87", "82", "83", "80"), 1),
+    ("59 sayısının %28 değeri kaçtır?", ("16.52", "26.52", "6.52", "36.519999999999996"), 0),
+    ("76 + 57 işleminin sonucu kaçtır?", ("134", "131", "138", "133"), 3),
+    ("96 - 93 işleminin sonucu kaçtır?", ("1", "8", "3", "4"), 2),
+    ("110 × 32 işleminin sonucu kaçtır?", ("3525", "3520", "3521", "3518"), 1),
+    ("7747 ÷ 127 işleminin sonucu kaçtır?", ("61", "71", "51", "81"), 0),
+    ("144 sayısının %7 değeri kaçtır?", ("11.08", "8.08", "15.08", "10.08"), 3),
+    ("24 + 36 işleminin sonucu kaçtır?", ("58", "65", "60", "61"), 2),
+    ("106 - 41 işleminin sonucu kaçtır?", ("70", "65", "66", "63"), 1),
+    ("58 × 11 işleminin sonucu kaçtır?", ("638", "648", "628", "658"), 0),
+    ("3000 ÷ 75 işleminin sonucu kaçtır?", ("41", "38", "45", "40"), 3),
+    ("92 sayısının %69 değeri kaçtır?", ("61.48", "68.47999999999999", "63.48", "64.47999999999999"), 2),
+    ("109 + 15 işleminin sonucu kaçtır?", ("129", "124", "125", "122"), 1),
+    ("170 - 126 işleminin sonucu kaçtır?", ("44", "54", "34", "64"), 0),
+    ("143 × 73 işleminin sonucu kaçtır?", ("10440", "10437", "10444", "10439"), 3),
+    ("437 ÷ 23 işleminin sonucu kaçtır?", ("17", "24", "19", "20"), 2),
+    ("40 sayısının %48 değeri kaçtır?", ("24.2", "19.2", "20.2", "17.2"), 1),
+    ("57 + 77 işleminin sonucu kaçtır?", ("134", "144", "124", "154"), 0),
+    ("97 - 74 işleminin sonucu kaçtır?", ("24", "21", "28", "23"), 3),
+    ("91 × 52 işleminin sonucu kaçtır?", ("4730", "4737", "4732", "4733"), 2),
+    ("8748 ÷ 108 işleminin sonucu kaçtır?", ("86", "81", "82", "79"), 1),
+    ("125 sayısının %27 değeri kaçtır?", ("33.75", "43.75", "23.75", "53.75"), 0),
+    ("142 + 56 işleminin sonucu kaçtır?", ("199", "196", "203", "198"), 3),
+    ("107 - 22 işleminin sonucu kaçtır?", ("83", "90", "85", "86"), 2),
+    ("39 × 31 işleminin sonucu kaçtır?", ("1214", "1209", "1210", "1207"), 1),
+    ("3360 ÷ 56 işleminin sonucu kaçtır?", ("60", "70", "50", "80"), 0),
+    ("73 sayısının %6 değeri kaçtır?", ("5.38", "2.38", "9.379999999999999", "4.38"), 3),
+    ("90 + 35 işleminin sonucu kaçtır?", ("123", "130", "125", "126"), 2),
+    ("171 - 107 işleminin sonucu kaçtır?", ("69", "64", "65", "62"), 1),
+    ("124 × 10 işleminin sonucu kaçtır?", ("1240", "1250", "1230", "1260"), 0),
+    ("5499 ÷ 141 işleminin sonucu kaçtır?", ("40", "37", "44", "39"), 3),
+    ("21 sayısının %68 değeri kaçtır?", ("12.28", "19.28", "14.28", "15.28"), 2),
+    ("38 + 14 işleminin sonucu kaçtır?", ("57", "52", "53", "50"), 1),
+    ("98 - 55 işleminin sonucu kaçtır?", ("43", "53", "33", "63"), 0),
+    ("72 × 72 işleminin sonucu kaçtır?", ("5185", "5182", "5189", "5184"), 3),
+    ("1602 ÷ 89 işleminin sonucu kaçtır?", ("16", "23", "18", "19"), 2),
+    ("106 sayısının %47 değeri kaçtır?", ("54.82", "49.82", "50.82", "47.82"), 1),
+    ("123 + 76 işleminin sonucu kaçtır?", ("199", "209", "189", "219"), 0),
+    ("162 - 140 işleminin sonucu kaçtır?", ("23", "20", "27", "22"), 3),
+    ("20 × 51 işleminin sonucu kaçtır?", ("1018", "1025", "1020", "1021"), 2),
+    ("2960 ÷ 37 işleminin sonucu kaçtır?", ("85", "80", "81", "78"), 1),
+    ("54 sayısının %26 değeri kaçtır?", ("14.04", "24.04", "4.039999999999999", "34.04"), 0),
+    ("71 + 55 işleminin sonucu kaçtır?", ("127", "124", "131", "126"), 3),
+    ("172 - 88 işleminin sonucu kaçtır?", ("82", "89", "84", "85"), 2),
+    ("105 × 30 işleminin sonucu kaçtır?", ("3155", "3150", "3151", "3148"), 1),
+    ("7198 ÷ 122 işleminin sonucu kaçtır?", ("59", "69", "49", "79"), 0),
+    ("139 sayısının %5 değeri kaçtır?", ("7.95", "4.95", "11.95", "6.95"), 3),
+    ("19 + 34 işleminin sonucu kaçtır?", ("51", "58", "53", "54"), 2),
+    ("99 - 36 işleminin sonucu kaçtır?", ("68", "63", "64", "61"), 1),
+    ("53 × 9 işleminin sonucu kaçtır?", ("477", "487", "467", "497"), 0),
+    ("2660 ÷ 70 işleminin sonucu kaçtır?", ("39", "36", "43", "38"), 3),
+    ("87 sayısının %67 değeri kaçtır?", ("56.29", "63.29", "58.29", "59.29"), 2),
+    ("104 + 13 işleminin sonucu kaçtır?", ("122", "117", "118", "115"), 1),
+    ("163 - 121 işleminin sonucu kaçtır?", ("42", "52", "32", "62"), 0),
+    ("138 × 71 işleminin sonucu kaçtır?", ("9799", "9796", "9803", "9798"), 3),
+    ("306 ÷ 18 işleminin sonucu kaçtır?", ("15", "22", "17", "18"), 2),
+    ("35 sayısının %46 değeri kaçtır?", ("21.1", "16.1", "17.1", "14.100000000000001"), 1),
+    ("52 + 75 işleminin sonucu kaçtır?", ("127", "137", "117", "147"), 0),
+    ("90 - 69 işleminin sonucu kaçtır?", ("22", "19", "26", "21"), 3),
+    ("86 × 50 işleminin sonucu kaçtır?", ("4298", "4305", "4300", "4301"), 2),
+    ("8137 ÷ 103 işleminin sonucu kaçtır?", ("84", "79", "80", "77"), 1),
+    ("120 sayısının %25 değeri kaçtır?", ("30", "40", "20", "50"), 0),
+    ("137 + 54 işleminin sonucu kaçtır?", ("192", "189", "196", "191"), 3),
+    ("100 - 17 işleminin sonucu kaçtır?", ("81", "88", "83", "84"), 2),
+    ("34 × 29 işleminin sonucu kaçtır?", ("991", "986", "987", "984"), 1),
+    ("2958 ÷ 51 işleminin sonucu kaçtır?", ("58", "68", "48", "78"), 0),
+    ("68 sayısının %4 değeri kaçtır?", ("3.72", "0.7200000000000002", "7.720000000000001", "2.72"), 3),
+    ("85 + 33 işleminin sonucu kaçtır?", ("116", "123", "118", "119"), 2),
+    ("164 - 102 işleminin sonucu kaçtır?", ("67", "62", "63", "60"), 1),
+    ("119 × 8 işleminin sonucu kaçtır?", ("952", "962", "942", "972"), 0),
+    ("5032 ÷ 136 işleminin sonucu kaçtır?", ("38", "35", "42", "37"), 3),
+    ("16 sayısının %66 değeri kaçtır?", ("8.56", "15.56", "10.56", "11.56"), 2),
+    ("33 + 12 işleminin sonucu kaçtır?", ("50", "45", "46", "43"), 1),
+    ("91 - 50 işleminin sonucu kaçtır?", ("41", "51", "31", "61"), 0),
+    ("67 × 70 işleminin sonucu kaçtır?", ("4691", "4688", "4695", "4690"), 3),
+    ("1344 ÷ 84 işleminin sonucu kaçtır?", ("14", "21", "16", "17"), 2),
+    ("101 sayısının %45 değeri kaçtır?", ("50.45", "45.45", "46.45", "43.45"), 1),
+    ("118 + 74 işleminin sonucu kaçtır?", ("192", "202", "182", "212"), 0),
+    ("155 - 135 işleminin sonucu kaçtır?", ("21", "18", "25", "20"), 3),
+    ("15 × 49 işleminin sonucu kaçtır?", ("733", "740", "735", "736"), 2),
+    ("2496 ÷ 32 işleminin sonucu kaçtır?", ("83", "78", "79", "76"), 1),
+    ("49 sayısının %24 değeri kaçtır?", ("11.76", "21.759999999999998", "1.7599999999999998", "31.759999999999998"), 0),
+    ("66 + 53 işleminin sonucu kaçtır?", ("120", "117", "124", "119"), 3),
+    ("165 - 83 işleminin sonucu kaçtır?", ("80", "87", "82", "83"), 2),
+    ("100 × 28 işleminin sonucu kaçtır?", ("2805", "2800", "2801", "2798"), 1),
+    ("6669 ÷ 117 işleminin sonucu kaçtır?", ("57", "67", "47", "77"), 0),
+    ("134 sayısının %3 değeri kaçtır?", ("5.02", "2.0199999999999996", "9.02", "4.02"), 3),
+    ("14 + 32 işleminin sonucu kaçtır?", ("44", "51", "46", "47"), 2),
+    ("92 - 31 işleminin sonucu kaçtır?", ("66", "61", "62", "59"), 1),
+    ("48 × 7 işleminin sonucu kaçtır?", ("336", "346", "326", "356"), 0),
+    ("2340 ÷ 65 işleminin sonucu kaçtır?", ("37", "34", "41", "36"), 3),
+    ("82 sayısının %65 değeri kaçtır?", ("51.3", "58.3", "53.3", "54.3"), 2),
+    ("99 + 11 işleminin sonucu kaçtır?", ("115", "110", "111", "108"), 1),
+    ("156 - 116 işleminin sonucu kaçtır?", ("40", "50", "30", "60"), 0),
+    ("133 × 69 işleminin sonucu kaçtır?", ("9178", "9175", "9182", "9177"), 3),
+    ("195 ÷ 13 işleminin sonucu kaçtır?", ("13", "20", "15", "16"), 2),
+    ("30 sayısının %44 değeri kaçtır?", ("18.2", "13.2", "14.2", "11.2"), 1),
+    ("47 + 73 işleminin sonucu kaçtır?", ("120", "130", "110", "140"), 0),
+    ("83 - 64 işleminin sonucu kaçtır?", ("20", "17", "24", "19"), 3),
+    ("81 × 48 işleminin sonucu kaçtır?", ("3886", "3893", "3888", "3889"), 2),
+    ("7546 ÷ 98 işleminin sonucu kaçtır?", ("82", "77", "78", "75"), 1),
+    ("115 sayısının %23 değeri kaçtır?", ("26.45", "36.45", "16.45", "46.45"), 0),
+    ("132 + 52 işleminin sonucu kaçtır?", ("185", "182", "189", "184"), 3),
+    ("93 - 12 işleminin sonucu kaçtır?", ("79", "86", "81", "82"), 2),
+    ("29 × 27 işleminin sonucu kaçtır?", ("788", "783", "784", "781"), 1),
+    ("2576 ÷ 46 işleminin sonucu kaçtır?", ("56", "66", "46", "76"), 0),
+    ("63 sayısının %85 değeri kaçtır?", ("54.55", "51.55", "58.55", "53.55"), 3),
+    ("80 + 31 işleminin sonucu kaçtır?", ("109", "116", "111", "112"), 2),
+    ("157 - 97 işleminin sonucu kaçtır?", ("65", "60", "61", "58"), 1),
+    ("114 × 6 işleminin sonucu kaçtır?", ("684", "694", "674", "704"), 0),
+    ("4585 ÷ 131 işleminin sonucu kaçtır?", ("36", "33", "40", "35"), 3),
+    ("11 sayısının %64 değeri kaçtır?", ("5.04", "12.04", "7.04", "8.04"), 2),
+    ("28 + 10 işleminin sonucu kaçtır?", ("43", "38", "39", "36"), 1),
+    ("84 - 45 işleminin sonucu kaçtır?", ("39", "49", "29", "59"), 0),
+    ("62 × 68 işleminin sonucu kaçtır?", ("4217", "4214", "4221", "4216"), 3),
+    ("1106 ÷ 79 işleminin sonucu kaçtır?", ("12", "19", "14", "15"), 2),
+    ("96 sayısının %43 değeri kaçtır?", ("46.28", "41.28", "42.28", "39.28"), 1),
+    ("113 + 72 işleminin sonucu kaçtır?", ("185", "195", "175", "205"), 0),
+    ("148 - 130 işleminin sonucu kaçtır?", ("19", "16", "23", "18"), 3),
+    ("147 × 47 işleminin sonucu kaçtır?", ("6907", "6914", "6909", "6910"), 2),
+    ("2052 ÷ 27 işleminin sonucu kaçtır?", ("81", "76", "77", "74"), 1),
+    ("44 sayısının %22 değeri kaçtır?", ("9.68", "19.68", "0", "29.68"), 0),
+    ("61 + 51 işleminin sonucu kaçtır?", ("113", "110", "117", "112"), 3),
+    ("158 - 78 işleminin sonucu kaçtır?", ("78", "85", "80", "81"), 2),
+    ("95 × 26 işleminin sonucu kaçtır?", ("2475", "2470", "2471", "2468"), 1),
+    ("6160 ÷ 112 işleminin sonucu kaçtır?", ("55", "65", "45", "75"), 0),
+    ("129 sayısının %84 değeri kaçtır?", ("109.36", "106.36", "113.36", "108.36"), 3),
+    ("146 + 30 işleminin sonucu kaçtır?", ("174", "181", "176", "177"), 2),
+    ("85 - 26 işleminin sonucu kaçtır?", ("64", "59", "60", "57"), 1),
+    ("43 × 5 işleminin sonucu kaçtır?", ("215", "225", "205", "235"), 0),
+    ("2040 ÷ 60 işleminin sonucu kaçtır?", ("35", "32", "39", "34"), 3),
+    ("77 sayısının %63 değeri kaçtır?", ("46.51", "53.51", "48.51", "49.51"), 2),
+    ("94 + 9 işleminin sonucu kaçtır?", ("108", "103", "104", "101"), 1),
+    ("149 - 111 işleminin sonucu kaçtır?", ("38", "48", "28", "58"), 0),
+    ("128 × 67 işleminin sonucu kaçtır?", ("8577", "8574", "8581", "8576"), 3),
+    ("1885 ÷ 145 işleminin sonucu kaçtır?", ("11", "18", "13", "14"), 2),
+    ("25 sayısının %42 değeri kaçtır?", ("15.5", "10.5", "11.5", "8.5"), 1),
+    ("42 + 71 işleminin sonucu kaçtır?", ("113", "123", "103", "133"), 0),
+    ("76 - 59 işleminin sonucu kaçtır?", ("18", "15", "22", "17"), 3),
+    ("76 × 46 işleminin sonucu kaçtır?", ("3494", "3501", "3496", "3497"), 2),
+    ("6975 ÷ 93 işleminin sonucu kaçtır?", ("80", "75", "76", "73"), 1),
+    ("110 sayısının %21 değeri kaçtır?", ("23.1", "33.1", "13.100000000000001", "43.1"), 0),
+    ("127 + 50 işleminin sonucu kaçtır?", ("178", "175", "182", "177"), 3),
+    ("223 - 144 işleminin sonucu kaçtır?", ("77", "84", "79", "80"), 2),
+    ("24 × 25 işleminin sonucu kaçtır?", ("605", "600", "601", "598"), 1),
+    ("2214 ÷ 41 işleminin sonucu kaçtır?", ("54", "64", "44", "74"), 0),
+    ("58 sayısının %83 değeri kaçtır?", ("49.14", "46.14", "53.14", "48.14"), 3),
+    ("75 + 29 işleminin sonucu kaçtır?", ("102", "109", "104", "105"), 2),
+    ("150 - 92 işleminin sonucu kaçtır?", ("63", "58", "59", "56"), 1),
+    ("109 × 4 işleminin sonucu kaçtır?", ("436", "446", "426", "456"), 0),
+    ("4158 ÷ 126 işleminin sonucu kaçtır?", ("34", "31", "38", "33"), 3),
+    ("143 sayısının %62 değeri kaçtır?", ("86.66", "93.66", "88.66", "89.66"), 2),
+    ("23 + 8 işleminin sonucu kaçtır?", ("36", "31", "32", "29"), 1),
+    ("77 - 40 işleminin sonucu kaçtır?", ("37", "47", "27", "57"), 0),
+    ("57 × 66 işleminin sonucu kaçtır?", ("3763", "3760", "3767", "3762"), 3),
+    ("888 ÷ 74 işleminin sonucu kaçtır?", ("10", "17", "12", "13"), 2),
+    ("91 sayısının %41 değeri kaçtır?", ("42.31", "37.31", "38.31", "35.31"), 1),
+    ("108 + 70 işleminin sonucu kaçtır?", ("178", "188", "168", "198"), 0),
+    ("141 - 125 işleminin sonucu kaçtır?", ("17", "14", "21", "16"), 3),
+    ("142 × 45 işleminin sonucu kaçtır?", ("6388", "6395", "6390", "6391"), 2),
+    ("1628 ÷ 22 işleminin sonucu kaçtır?", ("79", "74", "75", "72"), 1),
+    ("39 sayısının %20 değeri kaçtır?", ("7.8", "17.8", "0", "27.8"), 0),
+    ("56 + 49 işleminin sonucu kaçtır?", ("106", "103", "110", "105"), 3),
+    ("151 - 73 işleminin sonucu kaçtır?", ("76", "83", "78", "79"), 2),
+    ("90 × 24 işleminin sonucu kaçtır?", ("2165", "2160", "2161", "2158"), 1),
+    ("5671 ÷ 107 işleminin sonucu kaçtır?", ("53", "63", "43", "73"), 0),
+    ("124 sayısının %82 değeri kaçtır?", ("102.68", "99.68", "106.68", "101.68"), 3),
+    ("141 + 28 işleminin sonucu kaçtır?", ("167", "174", "169", "170"), 2),
+    ("78 - 21 işleminin sonucu kaçtır?", ("62", "57", "58", "55"), 1),
+    ("38 × 3 işleminin sonucu kaçtır?", ("114", "124", "104", "134"), 0),
+    ("1760 ÷ 55 işleminin sonucu kaçtır?", ("33", "30", "37", "32"), 3),
+    ("72 sayısının %61 değeri kaçtır?", ("41.92", "48.92", "43.92", "44.92"), 2),
+    ("89 + 7 işleminin sonucu kaçtır?", ("101", "96", "97", "94"), 1),
+    ("142 - 106 işleminin sonucu kaçtır?", ("36", "46", "26", "56"), 0),
+    ("123 × 65 işleminin sonucu kaçtır?", ("7996", "7993", "8000", "7995"), 3),
+    ("1540 ÷ 140 işleminin sonucu kaçtır?", ("9", "16", "11", "12"), 2),
+    ("20 sayısının %40 değeri kaçtır?", ("13", "8", "9", "6"), 1),
+    ("37 + 69 işleminin sonucu kaçtır?", ("106", "116", "96", "126"), 0),
+    ("69 - 54 işleminin sonucu kaçtır?", ("16", "13", "20", "15"), 3),
+    ("71 × 44 işleminin sonucu kaçtır?", ("3122", "3129", "3124", "3125"), 2),
+    ("6424 ÷ 88 işleminin sonucu kaçtır?", ("78", "73", "74", "71"), 1),
+    ("105 sayısının %19 değeri kaçtır?", ("19.95", "29.95", "9.95", "39.95"), 0),
+    ("122 + 48 işleminin sonucu kaçtır?", ("171", "168", "175", "170"), 3),
+    ("216 - 139 işleminin sonucu kaçtır?", ("75", "82", "77", "78"), 2),
+    ("19 × 23 işleminin sonucu kaçtır?", ("442", "437", "438", "435"), 1),
+    ("1872 ÷ 36 işleminin sonucu kaçtır?", ("52", "62", "42", "72"), 0),
+    ("53 sayısının %81 değeri kaçtır?", ("43.93", "40.93", "47.93", "42.93"), 3),
+    ("70 + 27 işleminin sonucu kaçtır?", ("95", "102", "97", "98"), 2),
+    ("143 - 87 işleminin sonucu kaçtır?", ("61", "56", "57", "54"), 1),
+    ("104 × 85 işleminin sonucu kaçtır?", ("8840", "8850", "8830", "8860"), 0),
+    ("3751 ÷ 121 işleminin sonucu kaçtır?", ("32", "29", "36", "31"), 3),
+    ("138 sayısının %60 değeri kaçtır?", ("80.8", "87.8", "82.8", "83.8"), 2),
+    ("18 + 6 işleminin sonucu kaçtır?", ("29", "24", "25", "22"), 1),
+    ("70 - 35 işleminin sonucu kaçtır?", ("35", "45", "25", "55"), 0),
+    ("52 × 64 işleminin sonucu kaçtır?", ("3329", "3326", "3333", "3328"), 3),
+    ("690 ÷ 69 işleminin sonucu kaçtır?", ("8", "15", "10", "11"), 2),
+    ("86 sayısının %39 değeri kaçtır?", ("38.54", "33.54", "34.54", "31.54"), 1),
+    ("103 + 68 işleminin sonucu kaçtır?", ("171", "181", "161", "191"), 0),
+    ("134 - 120 işleminin sonucu kaçtır?", ("15", "12", "19", "14"), 3),
+    ("137 × 43 işleminin sonucu kaçtır?", ("5889", "5896", "5891", "5892"), 2),
+    ("1224 ÷ 17 işleminin sonucu kaçtır?", ("77", "72", "73", "70"), 1),
+    ("34 sayısının %18 değeri kaçtır?", ("6.12", "16.12", "0", "26.12"), 0),
+    ("51 + 47 işleminin sonucu kaçtır?", ("99", "96", "103", "98"), 3),
+    ("144 - 68 işleminin sonucu kaçtır?", ("74", "81", "76", "77"), 2),
+    ("85 × 22 işleminin sonucu kaçtır?", ("1875", "1870", "1871", "1868"), 1),
+    ("5202 ÷ 102 işleminin sonucu kaçtır?", ("51", "61", "41", "71"), 0),
+    ("119 sayısının %80 değeri kaçtır?", ("96.2", "93.2", "100.2", "95.2"), 3),
+    ("136 + 26 işleminin sonucu kaçtır?", ("160", "167", "162", "163"), 2),
+    ("71 - 16 işleminin sonucu kaçtır?", ("60", "55", "56", "53"), 1),
+    ("33 × 84 işleminin sonucu kaçtır?", ("2772", "2782", "2762", "2792"), 0),
+    ("1500 ÷ 50 işleminin sonucu kaçtır?", ("31", "28", "35", "30"), 3),
+    ("67 sayısının %59 değeri kaçtır?", ("37.53", "44.53", "39.53", "40.53"), 2),
+    ("84 + 5 işleminin sonucu kaçtır?", ("94", "89", "90", "87"), 1),
+    ("135 - 101 işleminin sonucu kaçtır?", ("34", "44", "24", "54"), 0),
+    ("118 × 63 işleminin sonucu kaçtır?", ("7435", "7432", "7439", "7434"), 3),
+    ("1215 ÷ 135 işleminin sonucu kaçtır?", ("7", "14", "9", "10"), 2),
+    ("15 sayısının %38 değeri kaçtır?", ("10.7", "5.7", "6.7", "3.7"), 1),
+    ("32 + 67 işleminin sonucu kaçtır?", ("99", "109", "89", "119"), 0),
+    ("62 - 49 işleminin sonucu kaçtır?", ("14", "11", "18", "13"), 3),
+    ("66 × 42 işleminin sonucu kaçtır?", ("2770", "2777", "2772", "2773"), 2),
+    ("5893 ÷ 83 işleminin sonucu kaçtır?", ("76", "71", "72", "69"), 1),
+    ("100 sayısının %17 değeri kaçtır?", ("17", "27", "7", "37"), 0),
+    ("117 + 46 işleminin sonucu kaçtır?", ("164", "161", "168", "163"), 3),
+    ("209 - 134 işleminin sonucu kaçtır?", ("73", "80", "75", "76"), 2),
+    ("14 × 21 işleminin sonucu kaçtır?", ("299", "294", "295", "292"), 1),
+    ("1550 ÷ 31 işleminin sonucu kaçtır?", ("50", "60", "40", "70"), 0),
+    ("48 sayısının %79 değeri kaçtır?", ("38.92", "35.92", "42.92", "37.92"), 3),
+    ("65 + 25 işleminin sonucu kaçtır?", ("88", "95", "90", "91"), 2),
+    ("136 - 82 işleminin sonucu kaçtır?", ("59", "54", "55", "52"), 1),
+    ("99 × 83 işleminin sonucu kaçtır?", ("8217", "8227", "8207", "8237"), 0),
+    ("3364 ÷ 116 işleminin sonucu kaçtır?", ("30", "27", "34", "29"), 3),
+    ("133 sayısının %58 değeri kaçtır?", ("75.14", "82.14", "77.14", "78.14"), 2),
+    ("13 + 4 işleminin sonucu kaçtır?", ("22", "17", "18", "15"), 1),
+    ("63 - 30 işleminin sonucu kaçtır?", ("33", "43", "23", "53"), 0),
+    ("47 × 62 işleminin sonucu kaçtır?", ("2915", "2912", "2919", "2914"), 3),
+    ("512 ÷ 64 işleminin sonucu kaçtır?", ("6", "13", "8", "9"), 2),
+    ("81 sayısının %37 değeri kaçtır?", ("34.97", "29.97", "30.97", "27.97"), 1),
+    ("98 + 66 işleminin sonucu kaçtır?", ("164", "174", "154", "184"), 0),
+    ("127 - 115 işleminin sonucu kaçtır?", ("13", "10", "17", "12"), 3),
+    ("132 × 41 işleminin sonucu kaçtır?", ("5410", "5417", "5412", "5413"), 2),
+    ("840 ÷ 12 işleminin sonucu kaçtır?", ("75", "70", "71", "68"), 1),
+    ("29 sayısının %16 değeri kaçtır?", ("4.64", "14.64", "0", "24.64"), 0),
+    ("46 + 45 işleminin sonucu kaçtır?", ("92", "89", "96", "91"), 3),
+    ("137 - 63 işleminin sonucu kaçtır?", ("72", "79", "74", "75"), 2),
+    ("80 × 20 işleminin sonucu kaçtır?", ("1605", "1600", "1601", "1598"), 1),
+    ("4753 ÷ 97 işleminin sonucu kaçtır?", ("49", "59", "39", "69"), 0),
+    ("114 sayısının %78 değeri kaçtır?", ("89.92", "86.92", "93.92", "88.92"), 3),
+    ("131 + 24 işleminin sonucu kaçtır?", ("153", "160", "155", "156"), 2),
+    ("64 - 11 işleminin sonucu kaçtır?", ("58", "53", "54", "51"), 1),
+    ("28 × 82 işleminin sonucu kaçtır?", ("2296", "2306", "2286", "2316"), 0),
+    ("1260 ÷ 45 işleminin sonucu kaçtır?", ("29", "26", "33", "28"), 3),
+    ("62 sayısının %57 değeri kaçtır?", ("33.34", "40.34", "35.34", "36.34"), 2),
+    ("79 + 3 işleminin sonucu kaçtır?", ("87", "82", "83", "80"), 1),
+    ("128 - 96 işleminin sonucu kaçtır?", ("32", "42", "22", "52"), 0),
+    ("113 × 61 işleminin sonucu kaçtır?", ("6894", "6891", "6898", "6893"), 3),
+    ("910 ÷ 130 işleminin sonucu kaçtır?", ("5", "12", "7", "8"), 2),
+    ("147 sayısının %36 değeri kaçtır?", ("57.92", "52.92", "53.92", "50.92"), 1),
+    ("27 + 65 işleminin sonucu kaçtır?", ("92", "102", "82", "112"), 0),
+    ("55 - 44 işleminin sonucu kaçtır?", ("12", "9", "16", "11"), 3),
+    ("61 × 40 işleminin sonucu kaçtır?", ("2438", "2445", "2440", "2441"), 2),
+    ("5382 ÷ 78 işleminin sonucu kaçtır?", ("74", "69", "70", "67"), 1),
+    ("95 sayısının %15 değeri kaçtır?", ("14.25", "24.25", "4.25", "34.25"), 0),
+    ("112 + 44 işleminin sonucu kaçtır?", ("157", "154", "161", "156"), 3),
+    ("202 - 129 işleminin sonucu kaçtır?", ("71", "78", "73", "74"), 2),
+    ("146 × 19 işleminin sonucu kaçtır?", ("2779", "2774", "2775", "2772"), 1),
+    ("1248 ÷ 26 işleminin sonucu kaçtır?", ("48", "58", "38", "68"), 0),
+    ("43 sayısının %77 değeri kaçtır?", ("34.11", "31.11", "38.11", "33.11"), 3),
+    ("60 + 23 işleminin sonucu kaçtır?", ("81", "88", "83", "84"), 2),
+    ("129 - 77 işleminin sonucu kaçtır?", ("57", "52", "53", "50"), 1),
+    ("94 × 81 işleminin sonucu kaçtır?", ("7614", "7624", "7604", "7634"), 0),
+    ("2997 ÷ 111 işleminin sonucu kaçtır?", ("28", "25", "32", "27"), 3),
+    ("128 sayısının %56 değeri kaçtır?", ("69.68", "76.68", "71.68", "72.68"), 2),
+    ("145 + 85 işleminin sonucu kaçtır?", ("235", "230", "231", "228"), 1),
+    ("56 - 25 işleminin sonucu kaçtır?", ("31", "41", "21", "51"), 0),
+    ("42 × 60 işleminin sonucu kaçtır?", ("2521", "2518", "2525", "2520"), 3),
+    ("354 ÷ 59 işleminin sonucu kaçtır?", ("4", "11", "6", "7"), 2),
+    ("76 sayısının %35 değeri kaçtır?", ("31.6", "26.6", "27.6", "24.6"), 1),
+    ("93 + 64 işleminin sonucu kaçtır?", ("157", "167", "147", "177"), 0),
+    ("120 - 110 işleminin sonucu kaçtır?", ("11", "8", "15", "10"), 3),
+    ("127 × 39 işleminin sonucu kaçtır?", ("4951", "4958", "4953", "4954"), 2),
+    ("9792 ÷ 144 işleminin sonucu kaçtır?", ("73", "68", "69", "66"), 1),
+    ("24 sayısının %14 değeri kaçtır?", ("3.36", "13.36", "0", "23.36"), 0),
+    ("41 + 43 işleminin sonucu kaçtır?", ("85", "82", "89", "84"), 3),
+    ("130 - 58 işleminin sonucu kaçtır?", ("70", "77", "72", "73"), 2),
+    ("75 × 18 işleminin sonucu kaçtır?", ("1355", "1350", "1351", "1348"), 1),
+    ("4324 ÷ 92 işleminin sonucu kaçtır?", ("47", "57", "37", "67"), 0),
+    ("109 sayısının %76 değeri kaçtır?", ("83.84", "80.84", "87.84", "82.84"), 3),
+    ("126 + 22 işleminin sonucu kaçtır?", ("146", "153", "148", "149"), 2),
+    ("194 - 143 işleminin sonucu kaçtır?", ("56", "51", "52", "49"), 1),
+    ("23 × 80 işleminin sonucu kaçtır?", ("1840", "1850", "1830", "1860"), 0),
+    ("1040 ÷ 40 işleminin sonucu kaçtır?", ("27", "24", "31", "26"), 3),
+    ("57 sayısının %55 değeri kaçtır?", ("29.35", "36.35", "31.35", "32.35"), 2),
+    ("74 + 84 işleminin sonucu kaçtır?", ("163", "158", "159", "156"), 1),
+    ("121 - 91 işleminin sonucu kaçtır?", ("30", "40", "20", "50"), 0),
+    ("108 × 59 işleminin sonucu kaçtır?", ("6373", "6370", "6377", "6372"), 3),
+    ("625 ÷ 125 işleminin sonucu kaçtır?", ("3", "10", "5", "6"), 2),
+    ("142 sayısının %34 değeri kaçtır?", ("53.28", "48.28", "49.28", "46.28"), 1),
+    ("22 + 63 işleminin sonucu kaçtır?", ("85", "95", "75", "105"), 0),
+    ("48 - 39 işleminin sonucu kaçtır?", ("10", "7", "14", "9"), 3),
+    ("56 × 38 işleminin sonucu kaçtır?", ("2126", "2133", "2128", "2129"), 2),
+    ("4891 ÷ 73 işleminin sonucu kaçtır?", ("72", "67", "68", "65"), 1),
+    ("90 sayısının %13 değeri kaçtır?", ("11.7", "21.7", "1.6999999999999993", "31.7"), 0),
+    ("107 + 42 işleminin sonucu kaçtır?", ("150", "147", "154", "149"), 3),
+    ("195 - 124 işleminin sonucu kaçtır?", ("69", "76", "71", "72"), 2),
+    ("141 × 17 işleminin sonucu kaçtır?", ("2402", "2397", "2398", "2395"), 1),
+    ("966 ÷ 21 işleminin sonucu kaçtır?", ("46", "56", "36", "66"), 0),
+    ("38 sayısının %75 değeri kaçtır?", ("29.5", "26.5", "33.5", "28.5"), 3),
+    ("55 + 21 işleminin sonucu kaçtır?", ("74", "81", "76", "77"), 2),
+    ("122 - 72 işleminin sonucu kaçtır?", ("55", "50", "51", "48"), 1),
+    ("89 × 79 işleminin sonucu kaçtır?", ("7031", "7041", "7021", "7051"), 0),
+    ("2650 ÷ 106 işleminin sonucu kaçtır?", ("26", "23", "30", "25"), 3),
+    ("123 sayısının %54 değeri kaçtır?", ("64.42", "71.42", "66.42", "67.42"), 2),
+    ("140 + 83 işleminin sonucu kaçtır?", ("228", "223", "224", "221"), 1),
+    ("49 - 20 işleminin sonucu kaçtır?", ("29", "39", "19", "49"), 0),
+    ("37 × 58 işleminin sonucu kaçtır?", ("2147", "2144", "2151", "2146"), 3),
+    ("216 ÷ 54 işleminin sonucu kaçtır?", ("2", "9", "4", "5"), 2),
+    ("71 sayısının %33 değeri kaçtır?", ("28.43", "23.43", "24.43", "21.43"), 1),
+    ("88 + 62 işleminin sonucu kaçtır?", ("150", "160", "140", "170"), 0),
+    ("113 - 105 işleminin sonucu kaçtır?", ("9", "6", "13", "8"), 3),
+    ("122 × 37 işleminin sonucu kaçtır?", ("4512", "4519", "4514", "4515"), 2),
+    ("9174 ÷ 139 işleminin sonucu kaçtır?", ("71", "66", "67", "64"), 1),
+    ("19 sayısının %12 değeri kaçtır?", ("2.28", "12.28", "0", "22.28"), 0),
+    ("36 + 41 işleminin sonucu kaçtır?", ("78", "75", "82", "77"), 3),
+    ("123 - 53 işleminin sonucu kaçtır?", ("68", "75", "70", "71"), 2),
+    ("70 × 16 işleminin sonucu kaçtır?", ("1125", "1120", "1121", "1118"), 1),
+    ("3915 ÷ 87 işleminin sonucu kaçtır?", ("45", "55", "35", "65"), 0),
+    ("104 sayısının %74 değeri kaçtır?", ("77.96", "74.96", "81.96", "76.96"), 3),
+    ("121 + 20 işleminin sonucu kaçtır?", ("139", "146", "141", "142"), 2),
+    ("187 - 138 işleminin sonucu kaçtır?", ("54", "49", "50", "47"), 1),
+    ("18 × 78 işleminin sonucu kaçtır?", ("1404", "1414", "1394", "1424"), 0),
+    ("840 ÷ 35 işleminin sonucu kaçtır?", ("25", "22", "29", "24"), 3),
+    ("52 sayısının %53 değeri kaçtır?", ("25.56", "32.56", "27.56", "28.56"), 2),
+    ("69 + 82 işleminin sonucu kaçtır?", ("156", "151", "152", "149"), 1),
+    ("114 - 86 işleminin sonucu kaçtır?", ("28", "38", "18", "48"), 0),
+    ("103 × 57 işleminin sonucu kaçtır?", ("5872", "5869", "5876", "5871"), 3),
+    ("360 ÷ 120 işleminin sonucu kaçtır?", ("1", "8", "3", "4"), 2),
+    ("137 sayısının %32 değeri kaçtır?", ("48.84", "43.84", "44.84", "41.84"), 1),
+    ("17 + 61 işleminin sonucu kaçtır?", ("78", "88", "68", "98"), 0),
+    ("41 - 34 işleminin sonucu kaçtır?", ("8", "5", "12", "7"), 3),
+    ("51 × 36 işleminin sonucu kaçtır?", ("1834", "1841", "1836", "1837"), 2),
+    ("4420 ÷ 68 işleminin sonucu kaçtır?", ("70", "65", "66", "63"), 1),
+    ("85 sayısının %11 değeri kaçtır?", ("9.35", "19.35", "0", "29.35"), 0),
+    ("102 + 40 işleminin sonucu kaçtır?", ("143", "140", "147", "142"), 3),
+    ("188 - 119 işleminin sonucu kaçtır?", ("67", "74", "69", "70"), 2),
+    ("136 × 15 işleminin sonucu kaçtır?", ("2045", "2040", "2041", "2038"), 1),
+    ("704 ÷ 16 işleminin sonucu kaçtır?", ("44", "54", "34", "64"), 0),
+    ("33 sayısının %73 değeri kaçtır?", ("25.09", "22.09", "29.09", "24.09"), 3),
+    ("50 + 19 işleminin sonucu kaçtır?", ("67", "74", "69", "70"), 2),
+    ("115 - 67 işleminin sonucu kaçtır?", ("53", "48", "49", "46"), 1),
+    ("84 × 77 işleminin sonucu kaçtır?", ("6468", "6478", "6458", "6488"), 0),
+    ("2323 ÷ 101 işleminin sonucu kaçtır?", ("24", "21", "28", "23"), 3),
+    ("118 sayısının %52 değeri kaçtır?", ("59.36", "66.36", "61.36", "62.36"), 2),
+    ("135 + 81 işleminin sonucu kaçtır?", ("221", "216", "217", "214"), 1),
+    ("42 - 15 işleminin sonucu kaçtır?", ("27", "37", "17", "47"), 0),
+    ("32 × 56 işleminin sonucu kaçtır?", ("1793", "1790", "1797", "1792"), 3),
+    ("4165 ÷ 49 işleminin sonucu kaçtır?", ("83", "90", "85", "86"), 2),
+    ("66 sayısının %31 değeri kaçtır?", ("25.46", "20.46", "21.46", "18.46"), 1),
+    ("83 + 60 işleminin sonucu kaçtır?", ("143", "153", "133", "163"), 0),
+    ("106 - 100 işleminin sonucu kaçtır?", ("7", "4", "11", "6"), 3),
+    ("117 × 35 işleminin sonucu kaçtır?", ("4093", "4100", "4095", "4096"), 2),
+    ("8576 ÷ 134 işleminin sonucu kaçtır?", ("69", "64", "65", "62"), 1),
+    ("14 sayısının %10 değeri kaçtır?", ("1.4", "11.4", "0", "21.4"), 0),
+    ("31 + 39 işleminin sonucu kaçtır?", ("71", "68", "75", "70"), 3),
+    ("116 - 48 işleminin sonucu kaçtır?", ("66", "73", "68", "69"), 2),
+    ("65 × 14 işleminin sonucu kaçtır?", ("915", "910", "911", "908"), 1),
+    ("3526 ÷ 82 işleminin sonucu kaçtır?", ("43", "53", "33", "63"), 0),
+    ("99 sayısının %72 değeri kaçtır?", ("72.28", "69.28", "76.28", "71.28"), 3),
+    ("116 + 18 işleminin sonucu kaçtır?", ("132", "139", "134", "135"), 2),
+    ("180 - 133 işleminin sonucu kaçtır?", ("52", "47", "48", "45"), 1),
+    ("13 × 76 işleminin sonucu kaçtır?", ("988", "998", "978", "1008"), 0),
+    ("660 ÷ 30 işleminin sonucu kaçtır?", ("23", "20", "27", "22"), 3),
+    ("47 sayısının %51 değeri kaçtır?", ("21.97", "28.97", "23.97", "24.97"), 2),
+    ("64 + 80 işleminin sonucu kaçtır?", ("149", "144", "145", "142"), 1),
+    ("107 - 81 işleminin sonucu kaçtır?", ("26", "36", "16", "46"), 0),
+    ("98 × 55 işleminin sonucu kaçtır?", ("5391", "5388", "5395", "5390"), 3),
+    ("9660 ÷ 115 işleminin sonucu kaçtır?", ("82", "89", "84", "85"), 2),
+    ("132 sayısının %30 değeri kaçtır?", ("44.6", "39.6", "40.6", "37.6"), 1),
+    ("12 + 59 işleminin sonucu kaçtır?", ("71", "81", "61", "91"), 0),
+    ("34 - 29 işleminin sonucu kaçtır?", ("6", "3", "10", "5"), 3),
+    ("46 × 34 işleminin sonucu kaçtır?", ("1562", "1569", "1564", "1565"), 2),
+    ("3969 ÷ 63 işleminin sonucu kaçtır?", ("68", "63", "64", "61"), 1),
+    ("80 sayısının %9 değeri kaçtır?", ("7.2", "17.2", "0", "27.2"), 0),
+    ("97 + 38 işleminin sonucu kaçtır?", ("136", "133", "140", "135"), 3),
+    ("181 - 114 işleminin sonucu kaçtır?", ("65", "72", "67", "68"), 2),
+    ("131 × 13 işleminin sonucu kaçtır?", ("1708", "1703", "1704", "1701"), 1),
+    ("462 ÷ 11 işleminin sonucu kaçtır?", ("42", "52", "32", "62"), 0),
+    ("28 sayısının %71 değeri kaçtır?", ("20.88", "17.88", "24.88", "19.88"), 3),
+    ("45 + 17 işleminin sonucu kaçtır?", ("60", "67", "62", "63"), 2),
+    ("108 - 62 işleminin sonucu kaçtır?", ("51", "46", "47", "44"), 1),
+    ("79 × 75 işleminin sonucu kaçtır?", ("5925", "5935", "5915", "5945"), 0),
+    ("2016 ÷ 96 işleminin sonucu kaçtır?", ("22", "19", "26", "21"), 3),
+    ("113 sayısının %50 değeri kaçtır?", ("54.5", "61.5", "56.5", "57.5"), 2),
+    ("130 + 79 işleminin sonucu kaçtır?", ("214", "209", "210", "207"), 1),
+    ("172 - 147 işleminin sonucu kaçtır?", ("25", "35", "15", "45"), 0),
+    ("27 × 54 işleminin sonucu kaçtır?", ("1459", "1456", "1463", "1458"), 3),
+    ("3652 ÷ 44 işleminin sonucu kaçtır?", ("81", "88", "83", "84"), 2),
+    ("61 sayısının %29 değeri kaçtır?", ("22.69", "17.69", "18.69", "15.690000000000001"), 1),
+    ("78 + 58 işleminin sonucu kaçtır?", ("136", "146", "126", "156"), 0),
+    ("99 - 95 işleminin sonucu kaçtır?", ("5", "2", "9", "4"), 3),
+    ("112 × 33 işleminin sonucu kaçtır?", ("3694", "3701", "3696", "3697"), 2),
+    ("7998 ÷ 129 işleminin sonucu kaçtır?", ("67", "62", "63", "60"), 1),
+    ("146 sayısının %8 değeri kaçtır?", ("11.68", "21.68", "1.6799999999999997", "31.68"), 0),
+    ("26 + 37 işleminin sonucu kaçtır?", ("64", "61", "68", "63"), 3),
+    ("109 - 43 işleminin sonucu kaçtır?", ("64", "71", "66", "67"), 2),
+    ("60 × 12 işleminin sonucu kaçtır?", ("725", "720", "721", "718"), 1),
+    ("3157 ÷ 77 işleminin sonucu kaçtır?", ("41", "51", "31", "61"), 0),
+    ("94 sayısının %70 değeri kaçtır?", ("66.8", "63.8", "70.8", "65.8"), 3),
+    ("111 + 16 işleminin sonucu kaçtır?", ("125", "132", "127", "128"), 2),
+    ("173 - 128 işleminin sonucu kaçtır?", ("50", "45", "46", "43"), 1),
+    ("145 × 74 işleminin sonucu kaçtır?", ("10730", "10740", "10720", "10750"), 0),
+    ("500 ÷ 25 işleminin sonucu kaçtır?", ("21", "18", "25", "20"), 3),
+    ("42 sayısının %49 değeri kaçtır?", ("18.58", "25.58", "20.58", "21.58"), 2),
+    ("59 + 78 işleminin sonucu kaçtır?", ("142", "137", "138", "135"), 1),
+    ("100 - 76 işleminin sonucu kaçtır?", ("24", "34", "14", "44"), 0),
+    ("93 × 53 işleminin sonucu kaçtır?", ("4930", "4927", "4934", "4929"), 3),
+    ("9020 ÷ 110 işleminin sonucu kaçtır?", ("80", "87", "82", "83"), 2),
+    ("127 sayısının %28 değeri kaçtır?", ("40.56", "35.56", "36.56", "33.56"), 1),
+    ("144 + 57 işleminin sonucu kaçtır?", ("201", "211", "191", "221"), 0),
+    ("27 - 24 işleminin sonucu kaçtır?", ("4", "1", "8", "3"), 3),
+    ("41 × 32 işleminin sonucu kaçtır?", ("1310", "1317", "1312", "1313"), 2),
+    ("3538 ÷ 58 işleminin sonucu kaçtır?", ("66", "61", "62", "59"), 1),
+    ("75 sayısının %7 değeri kaçtır?", ("5.25", "15.25", "0", "25.25"), 0),
+    ("92 + 36 işleminin sonucu kaçtır?", ("129", "126", "133", "128"), 3),
+    ("174 - 109 işleminin sonucu kaçtır?", ("63", "70", "65", "66"), 2),
+    ("126 × 11 işleminin sonucu kaçtır?", ("1391", "1386", "1387", "1384"), 1),
+    ("5720 ÷ 143 işleminin sonucu kaçtır?", ("40", "50", "30", "60"), 0),
+    ("23 sayısının %69 değeri kaçtır?", ("16.869999999999997", "13.87", "20.869999999999997", "15.87"), 3),
+    ("40 + 15 işleminin sonucu kaçtır?", ("53", "60", "55", "56"), 2),
+    ("101 - 57 işleminin sonucu kaçtır?", ("49", "44", "45", "42"), 1),
+    ("74 × 73 işleminin sonucu kaçtır?", ("5402", "5412", "5392", "5422"), 0),
+    ("1729 ÷ 91 işleminin sonucu kaçtır?", ("20", "17", "24", "19"), 3),
+    ("108 sayısının %48 değeri kaçtır?", ("49.84", "56.84", "51.84", "52.84"), 2),
+    ("125 + 77 işleminin sonucu kaçtır?", ("207", "202", "203", "200"), 1),
+    ("165 - 142 işleminin sonucu kaçtır?", ("23", "33", "13", "43"), 0),
+    ("22 × 52 işleminin sonucu kaçtır?", ("1145", "1142", "1149", "1144"), 3),
+    ("3159 ÷ 39 işleminin sonucu kaçtır?", ("79", "86", "81", "82"), 2),
+    ("56 sayısının %27 değeri kaçtır?", ("20.119999999999997", "15.12", "16.119999999999997", "13.12"), 1),
+    ("73 + 56 işleminin sonucu kaçtır?", ("129", "139", "119", "149"), 0),
+    ("175 - 90 işleminin sonucu kaçtır?", ("86", "83", "90", "85"), 3),
+    ("107 × 31 işleminin sonucu kaçtır?", ("3315", "3322", "3317", "3318"), 2),
+    ("7440 ÷ 124 işleminin sonucu kaçtır?", ("65", "60", "61", "58"), 1),
+    ("141 sayısının %6 değeri kaçtır?", ("8.46", "18.46", "0", "28.46"), 0),
+    ("21 + 35 işleminin sonucu kaçtır?", ("57", "54", "61", "56"), 3),
+    ("102 - 38 işleminin sonucu kaçtır?", ("62", "69", "64", "65"), 2),
+    ("55 × 10 işleminin sonucu kaçtır?", ("555", "550", "551", "548"), 1),
+    ("2808 ÷ 72 işleminin sonucu kaçtır?", ("39", "49", "29", "59"), 0),
+    ("89 sayısının %68 değeri kaçtır?", ("61.52", "58.52", "65.52000000000001", "60.52"), 3),
+    ("106 + 14 işleminin sonucu kaçtır?", ("118", "125", "120", "121"), 2),
+    ("166 - 123 işleminin sonucu kaçtır?", ("48", "43", "44", "41"), 1),
+    ("140 × 72 işleminin sonucu kaçtır?", ("10080", "10090", "10070", "10100"), 0),
+    ("360 ÷ 20 işleminin sonucu kaçtır?", ("19", "16", "23", "18"), 3),
+    ("37 sayısının %47 değeri kaçtır?", ("15.39", "22.39", "17.39", "18.39"), 2),
+    ("54 + 76 işleminin sonucu kaçtır?", ("135", "130", "131", "128"), 1),
+    ("93 - 71 işleminin sonucu kaçtır?", ("22", "32", "12", "42"), 0),
+    ("88 × 51 işleminin sonucu kaçtır?", ("4489", "4486", "4493", "4488"), 3),
+    ("8400 ÷ 105 işleminin sonucu kaçtır?", ("78", "85", "80", "81"), 2),
+    ("122 sayısının %26 değeri kaçtır?", ("36.72", "31.72", "32.72", "29.72"), 1),
+    ("139 + 55 işleminin sonucu kaçtır?", ("194", "204", "184", "214"), 0),
+    ("103 - 19 işleminin sonucu kaçtır?", ("85", "82", "89", "84"), 3),
+    ("36 × 30 işleminin sonucu kaçtır?", ("1078", "1085", "1080", "1081"), 2),
+    ("3127 ÷ 53 işleminin sonucu kaçtır?", ("64", "59", "60", "57"), 1),
+    ("70 sayısının %5 değeri kaçtır?", ("3.5", "13.5", "0", "23.5"), 0),
+    ("87 + 34 işleminin sonucu kaçtır?", ("122", "119", "126", "121"), 3),
+    ("167 - 104 işleminin sonucu kaçtır?", ("61", "68", "63", "64"), 2),
+    ("121 × 9 işleminin sonucu kaçtır?", ("1094", "1089", "1090", "1087"), 1),
+    ("5244 ÷ 138 işleminin sonucu kaçtır?", ("38", "48", "28", "58"), 0),
+    ("18 sayısının %67 değeri kaçtır?", ("13.06", "10.06", "17.060000000000002", "12.06"), 3),
+    ("35 + 13 işleminin sonucu kaçtır?", ("46", "53", "48", "49"), 2),
+    ("94 - 52 işleminin sonucu kaçtır?", ("47", "42", "43", "40"), 1),
+    ("69 × 71 işleminin sonucu kaçtır?", ("4899", "4909", "4889", "4919"), 0),
+    ("1462 ÷ 86 işleminin sonucu kaçtır?", ("18", "15", "22", "17"), 3),
+    ("103 sayısının %46 değeri kaçtır?", ("45.38", "52.38", "47.38", "48.38"), 2),
+    ("120 + 75 işleminin sonucu kaçtır?", ("200", "195", "196", "193"), 1),
+    ("158 - 137 işleminin sonucu kaçtır?", ("21", "31", "11", "41"), 0),
+    ("17 × 50 işleminin sonucu kaçtır?", ("851", "848", "855", "850"), 3),
+    ("2686 ÷ 34 işleminin sonucu kaçtır?", ("77", "84", "79", "80"), 2),
+    ("51 sayısının %25 değeri kaçtır?", ("17.75", "12.75", "13.75", "10.75"), 1),
+    ("68 + 54 işleminin sonucu kaçtır?", ("122", "132", "112", "142"), 0),
+    ("168 - 85 işleminin sonucu kaçtır?", ("84", "81", "88", "83"), 3),
+    ("102 × 29 işleminin sonucu kaçtır?", ("2956", "2963", "2958", "2959"), 2),
+    ("6902 ÷ 119 işleminin sonucu kaçtır?", ("63", "58", "59", "56"), 1),
+    ("136 sayısının %4 değeri kaçtır?", ("5.44", "15.440000000000001", "0", "25.44"), 0),
+    ("16 + 33 işleminin sonucu kaçtır?", ("50", "47", "54", "49"), 3),
+    ("95 - 33 işleminin sonucu kaçtır?", ("60", "67", "62", "63"), 2),
+    ("50 × 8 işleminin sonucu kaçtır?", ("405", "400", "401", "398"), 1),
+    ("2479 ÷ 67 işleminin sonucu kaçtır?", ("37", "47", "27", "57"), 0),
+    ("84 sayısının %66 değeri kaçtır?", ("56.44", "53.44", "60.44", "55.44"), 3),
+    ("101 + 12 işleminin sonucu kaçtır?", ("111", "118", "113", "114"), 2),
+    ("159 - 118 işleminin sonucu kaçtır?", ("46", "41", "42", "39"), 1),
+    ("135 × 70 işleminin sonucu kaçtır?", ("9450", "9460", "9440", "9470"), 0),
+    ("240 ÷ 15 işleminin sonucu kaçtır?", ("17", "14", "21", "16"), 3),
+    ("32 sayısının %45 değeri kaçtır?", ("12.4", "19.4", "14.4", "15.4"), 2),
+    ("49 + 74 işleminin sonucu kaçtır?", ("128", "123", "124", "121"), 1),
+    ("86 - 66 işleminin sonucu kaçtır?", ("20", "30", "10", "40"), 0),
+    ("83 × 49 işleminin sonucu kaçtır?", ("4068", "4065", "4072", "4067"), 3),
+    ("7800 ÷ 100 işleminin sonucu kaçtır?", ("76", "83", "78", "79"), 2),
+    ("117 sayısının %24 değeri kaçtır?", ("33.08", "28.08", "29.08", "26.08"), 1),
+    ("134 + 53 işleminin sonucu kaçtır?", ("187", "197", "177", "207"), 0),
+    ("96 - 14 işleminin sonucu kaçtır?", ("83", "80", "87", "82"), 3),
+    ("31 × 28 işleminin sonucu kaçtır?", ("866", "873", "868", "869"), 2),
+    ("2736 ÷ 48 işleminin sonucu kaçtır?", ("62", "57", "58", "55"), 1),
+    ("65 sayısının %3 değeri kaçtır?", ("1.95", "11.95", "0", "21.95"), 0),
+    ("82 + 32 işleminin sonucu kaçtır?", ("115", "112", "119", "114"), 3),
+    ("160 - 99 işleminin sonucu kaçtır?", ("59", "66", "61", "62"), 2),
+    ("116 × 7 işleminin sonucu kaçtır?", ("817", "812", "813", "810"), 1),
+    ("4788 ÷ 133 işleminin sonucu kaçtır?", ("36", "46", "26", "56"), 0),
+    ("13 sayısının %65 değeri kaçtır?", ("9.45", "6.449999999999999", "13.45", "8.45"), 3),
+    ("30 + 11 işleminin sonucu kaçtır?", ("39", "46", "41", "42"), 2),
+    ("87 - 47 işleminin sonucu kaçtır?", ("45", "40", "41", "38"), 1),
+    ("64 × 69 işleminin sonucu kaçtır?", ("4416", "4426", "4406", "4436"), 0),
+    ("1215 ÷ 81 işleminin sonucu kaçtır?", ("16", "13", "20", "15"), 3),
+    ("98 sayısının %44 değeri kaçtır?", ("41.12", "48.12", "43.12", "44.12"), 2),
+    ("115 + 73 işleminin sonucu kaçtır?", ("193", "188", "189", "186"), 1),
+    ("151 - 132 işleminin sonucu kaçtır?", ("19", "29", "9", "39"), 0),
+    ("12 × 48 işleminin sonucu kaçtır?", ("577", "574", "581", "576"), 3),
+    ("2233 ÷ 29 işleminin sonucu kaçtır?", ("75", "82", "77", "78"), 2),
+    ("46 sayısının %23 değeri kaçtır?", ("15.58", "10.58", "11.58", "8.58"), 1),
+    ("63 + 52 işleminin sonucu kaçtır?", ("115", "125", "105", "135"), 0),
+    ("161 - 80 işleminin sonucu kaçtır?", ("82", "79", "86", "81"), 3),
+    ("97 × 27 işleminin sonucu kaçtır?", ("2617", "2624", "2619", "2620"), 2),
+    ("6384 ÷ 114 işleminin sonucu kaçtır?", ("61", "56", "57", "54"), 1),
+    ("131 sayısının %85 değeri kaçtır?", ("111.35", "121.35", "101.35", "131.35"), 0),
+    ("11 + 31 işleminin sonucu kaçtır?", ("43", "40", "47", "42"), 3),
+    ("88 - 28 işleminin sonucu kaçtır?", ("58", "65", "60", "61"), 2),
+    ("45 × 6 işleminin sonucu kaçtır?", ("275", "270", "271", "268"), 1),
+    ("2170 ÷ 62 işleminin sonucu kaçtır?", ("35", "45", "25", "55"), 0),
+    ("79 sayısının %64 değeri kaçtır?", ("51.56", "48.56", "55.56", "50.56"), 3),
+    ("96 + 10 işleminin sonucu kaçtır?", ("104", "111", "106", "107"), 2),
+    ("152 - 113 işleminin sonucu kaçtır?", ("44", "39", "40", "37"), 1),
+    ("130 × 68 işleminin sonucu kaçtır?", ("8840", "8850", "8830", "8860"), 0),
+    ("2058 ÷ 147 işleminin sonucu kaçtır?", ("15", "12", "19", "14"), 3),
+    ("27 sayısının %43 değeri kaçtır?", ("9.61", "16.61", "11.61", "12.61"), 2),
+    ("44 + 72 işleminin sonucu kaçtır?", ("121", "116", "117", "114"), 1),
+    ("79 - 61 işleminin sonucu kaçtır?", ("18", "28", "8", "38"), 0),
+    ("78 × 47 işleminin sonucu kaçtır?", ("3667", "3664", "3671", "3666"), 3),
+    ("7220 ÷ 95 işleminin sonucu kaçtır?", ("74", "81", "76", "77"), 2),
+    ("112 sayısının %22 değeri kaçtır?", ("29.64", "24.64", "25.64", "22.64"), 1),
+    ("129 + 51 işleminin sonucu kaçtır?", ("180", "190", "170", "200"), 0),
+    ("226 - 146 işleminin sonucu kaçtır?", ("81", "78", "85", "80"), 3),
+    ("26 × 26 işleminin sonucu kaçtır?", ("674", "681", "676", "677"), 2),
+    ("2365 ÷ 43 işleminin sonucu kaçtır?", ("60", "55", "56", "53"), 1),
+    ("60 sayısının %84 değeri kaçtır?", ("50.4", "60.4", "40.4", "70.4"), 0),
+    ("77 + 30 işleminin sonucu kaçtır?", ("108", "105", "112", "107"), 3),
+    ("153 - 94 işleminin sonucu kaçtır?", ("57", "64", "59", "60"), 2),
+    ("111 × 5 işleminin sonucu kaçtır?", ("560", "555", "556", "553"), 1),
+    ("4352 ÷ 128 işleminin sonucu kaçtır?", ("34", "44", "24", "54"), 0),
+    ("145 sayısının %63 değeri kaçtır?", ("92.35", "89.35", "96.35", "91.35"), 3),
+    ("25 + 9 işleminin sonucu kaçtır?", ("32", "39", "34", "35"), 2),
+    ("80 - 42 işleminin sonucu kaçtır?", ("43", "38", "39", "36"), 1),
+    ("59 × 67 işleminin sonucu kaçtır?", ("3953", "3963", "3943", "3973"), 0),
+    ("988 ÷ 76 işleminin sonucu kaçtır?", ("14", "11", "18", "13"), 3),
+    ("93 sayısının %42 değeri kaçtır?", ("37.06", "44.06", "39.06", "40.06"), 2),
+    ("110 + 71 işleminin sonucu kaçtır?", ("186", "181", "182", "179"), 1),
+    ("144 - 127 işleminin sonucu kaçtır?", ("17", "27", "7", "37"), 0),
+    ("144 × 46 işleminin sonucu kaçtır?", ("6625", "6622", "6629", "6624"), 3),
+    ("1800 ÷ 24 işleminin sonucu kaçtır?", ("73", "80", "75", "76"), 2),
+    ("41 sayısının %21 değeri kaçtır?", ("13.61", "8.61", "9.61", "6.609999999999999"), 1),
+    ("58 + 50 işleminin sonucu kaçtır?", ("108", "118", "98", "128"), 0),
+    ("154 - 75 işleminin sonucu kaçtır?", ("80", "77", "84", "79"), 3),
+    ("92 × 25 işleminin sonucu kaçtır?", ("2298", "2305", "2300", "2301"), 2),
+    ("5886 ÷ 109 işleminin sonucu kaçtır?", ("59", "54", "55", "52"), 1),
+    ("126 sayısının %83 değeri kaçtır?", ("104.58", "114.58", "94.58", "124.58"), 0),
+    ("143 + 29 işleminin sonucu kaçtır?", ("173", "170", "177", "172"), 3),
+    ("81 - 23 işleminin sonucu kaçtır?", ("56", "63", "58", "59"), 2),
+    ("40 × 4 işleminin sonucu kaçtır?", ("165", "160", "161", "158"), 1),
+    ("1881 ÷ 57 işleminin sonucu kaçtır?", ("33", "43", "23", "53"), 0),
+    ("74 sayısının %62 değeri kaçtır?", ("46.88", "43.88", "50.88", "45.88"), 3),
+    ("91 + 8 işleminin sonucu kaçtır?", ("97", "104", "99", "100"), 2),
+    ("145 - 108 işleminin sonucu kaçtır?", ("42", "37", "38", "35"), 1),
+    ("125 × 66 işleminin sonucu kaçtır?", ("8250", "8260", "8240", "8270"), 0),
+    ("1704 ÷ 142 işleminin sonucu kaçtır?", ("13", "10", "17", "12"), 3),
+    ("22 sayısının %41 değeri kaçtır?", ("7.02", "14.02", "9.02", "10.02"), 2),
+    ("39 + 70 işleminin sonucu kaçtır?", ("114", "109", "110", "107"), 1),
+    ("72 - 56 işleminin sonucu kaçtır?", ("16", "26", "6", "36"), 0),
+    ("73 × 45 işleminin sonucu kaçtır?", ("3286", "3283", "3290", "3285"), 3),
+    ("6660 ÷ 90 işleminin sonucu kaçtır?", ("72", "79", "74", "75"), 2),
+    ("107 sayısının %20 değeri kaçtır?", ("26.4", "21.4", "22.4", "19.4"), 1),
+    ("124 + 49 işleminin sonucu kaçtır?", ("173", "183", "163", "193"), 0),
+    ("219 - 141 işleminin sonucu kaçtır?", ("79", "76", "83", "78"), 3),
+    ("21 × 24 işleminin sonucu kaçtır?", ("502", "509", "504", "505"), 2),
+    ("2014 ÷ 38 işleminin sonucu kaçtır?", ("58", "53", "54", "51"), 1),
+    ("55 sayısının %82 değeri kaçtır?", ("45.1", "55.1", "35.1", "65.1"), 0),
+    ("72 + 28 işleminin sonucu kaçtır?", ("101", "98", "105", "100"), 3),
+    ("146 - 89 işleminin sonucu kaçtır?", ("55", "62", "57", "58"), 2),
+    ("106 × 3 işleminin sonucu kaçtır?", ("323", "318", "319", "316"), 1),
+    ("3936 ÷ 123 işleminin sonucu kaçtır?", ("32", "42", "22", "52"), 0),
+    ("140 sayısının %61 değeri kaçtır?", ("86.4", "83.4", "90.4", "85.4"), 3),
+    ("20 + 7 işleminin sonucu kaçtır?", ("25", "32", "27", "28"), 2),
+    ("73 - 37 işleminin sonucu kaçtır?", ("41", "36", "37", "34"), 1),
+    ("54 × 65 işleminin sonucu kaçtır?", ("3510", "3520", "3500", "3530"), 0),
+    ("781 ÷ 71 işleminin sonucu kaçtır?", ("12", "9", "16", "11"), 3),
+    ("88 sayısının %40 değeri kaçtır?", ("33.2", "40.2", "35.2", "36.2"), 2),
+    ("105 + 69 işleminin sonucu kaçtır?", ("179", "174", "175", "172"), 1),
+    ("137 - 122 işleminin sonucu kaçtır?", ("15", "25", "5", "35"), 0),
+    ("139 × 44 işleminin sonucu kaçtır?", ("6117", "6114", "6121", "6116"), 3),
+    ("1387 ÷ 19 işleminin sonucu kaçtır?", ("71", "78", "73", "74"), 2),
+    ("36 sayısının %19 değeri kaçtır?", ("11.84", "6.84", "7.84", "4.84"), 1),
+    ("53 + 48 işleminin sonucu kaçtır?", ("101", "111", "91", "121"), 0),
+    ("147 - 70 işleminin sonucu kaçtır?", ("78", "75", "82", "77"), 3),
+    ("87 × 23 işleminin sonucu kaçtır?", ("1999", "2006", "2001", "2002"), 2),
+    ("5408 ÷ 104 işleminin sonucu kaçtır?", ("57", "52", "53", "50"), 1),
+    ("121 sayısının %81 değeri kaçtır?", ("98.01", "108.01", "88.01", "118.01"), 0),
+    ("138 + 27 işleminin sonucu kaçtır?", ("166", "163", "170", "165"), 3),
+    ("74 - 18 işleminin sonucu kaçtır?", ("54", "61", "56", "57"), 2),
+    ("35 × 85 işleminin sonucu kaçtır?", ("2980", "2975", "2976", "2973"), 1),
+    ("1612 ÷ 52 işleminin sonucu kaçtır?", ("31", "41", "21", "51"), 0),
+    ("69 sayısının %60 değeri kaçtır?", ("42.4", "39.4", "46.4", "41.4"), 3),
+    ("86 + 6 işleminin sonucu kaçtır?", ("90", "97", "92", "93"), 2),
+    ("138 - 103 işleminin sonucu kaçtır?", ("40", "35", "36", "33"), 1),
+    ("120 × 64 işleminin sonucu kaçtır?", ("7680", "7690", "7670", "7700"), 0),
+    ("1370 ÷ 137 işleminin sonucu kaçtır?", ("11", "8", "15", "10"), 3),
+    ("17 sayısının %39 değeri kaçtır?", ("4.63", "11.629999999999999", "6.63", "7.63"), 2),
+    ("34 + 68 işleminin sonucu kaçtır?", ("107", "102", "103", "100"), 1),
+    ("65 - 51 işleminin sonucu kaçtır?", ("14", "24", "4", "34"), 0),
+    ("68 × 43 işleminin sonucu kaçtır?", ("2925", "2922", "2929", "2924"), 3),
+    ("6120 ÷ 85 işleminin sonucu kaçtır?", ("70", "77", "72", "73"), 2),
+    ("102 sayısının %18 değeri kaçtır?", ("23.36", "18.36", "19.36", "16.36"), 1),
+    ("119 + 47 işleminin sonucu kaçtır?", ("166", "176", "156", "186"), 0),
+    ("212 - 136 işleminin sonucu kaçtır?", ("77", "74", "81", "76"), 3),
+    ("16 × 22 işleminin sonucu kaçtır?", ("350", "357", "352", "353"), 2),
+    ("1683 ÷ 33 işleminin sonucu kaçtır?", ("56", "51", "52", "49"), 1),
+    ("50 sayısının %80 değeri kaçtır?", ("40", "50", "30", "60"), 0),
+    ("67 + 26 işleminin sonucu kaçtır?", ("94", "91", "98", "93"), 3),
+    ("139 - 84 işleminin sonucu kaçtır?", ("53", "60", "55", "56"), 2),
+    ("101 × 84 işleminin sonucu kaçtır?", ("8489", "8484", "8485", "8482"), 1),
+    ("3540 ÷ 118 işleminin sonucu kaçtır?", ("30", "40", "20", "50"), 0),
+    ("135 sayısının %59 değeri kaçtır?", ("80.65", "77.65", "84.65", "79.65"), 3),
+    ("15 + 5 işleminin sonucu kaçtır?", ("18", "25", "20", "21"), 2),
+    ("66 - 32 işleminin sonucu kaçtır?", ("39", "34", "35", "32"), 1),
+    ("49 × 63 işleminin sonucu kaçtır?", ("3087", "3097", "3077", "3107"), 0),
+    ("594 ÷ 66 işleminin sonucu kaçtır?", ("10", "7", "14", "9"), 3),
+    ("83 sayısının %38 değeri kaçtır?", ("29.54", "36.54", "31.54", "32.54"), 2),
+    ("100 + 67 işleminin sonucu kaçtır?", ("172", "167", "168", "165"), 1),
+    ("130 - 117 işleminin sonucu kaçtır?", ("13", "23", "3", "33"), 0),
+    ("134 × 42 işleminin sonucu kaçtır?", ("5629", "5626", "5633", "5628"), 3),
+    ("994 ÷ 14 işleminin sonucu kaçtır?", ("69", "76", "71", "72"), 2),
+    ("31 sayısının %17 değeri kaçtır?", ("10.27", "5.27", "6.27", "3.2699999999999996"), 1),
+    ("48 + 46 işleminin sonucu kaçtır?", ("94", "104", "84", "114"), 0),
+    ("140 - 65 işleminin sonucu kaçtır?", ("76", "73", "80", "75"), 3),
+    ("82 × 21 işleminin sonucu kaçtır?", ("1720", "1727", "1722", "1723"), 2),
+    ("4950 ÷ 99 işleminin sonucu kaçtır?", ("55", "50", "51", "48"), 1),
+    ("116 sayısının %79 değeri kaçtır?", ("91.64", "101.64", "81.64", "111.64"), 0),
+    ("133 + 25 işleminin sonucu kaçtır?", ("159", "156", "163", "158"), 3),
+    ("67 - 13 işleminin sonucu kaçtır?", ("52", "59", "54", "55"), 2),
+    ("30 × 83 işleminin sonucu kaçtır?", ("2495", "2490", "2491", "2488"), 1),
+    ("1363 ÷ 47 işleminin sonucu kaçtır?", ("29", "39", "19", "49"), 0),
+    ("64 sayısının %58 değeri kaçtır?", ("38.12", "35.12", "42.12", "37.12"), 3),
+    ("81 + 4 işleminin sonucu kaçtır?", ("83", "90", "85", "86"), 2),
+    ("131 - 98 işleminin sonucu kaçtır?", ("38", "33", "34", "31"), 1),
+    ("115 × 62 işleminin sonucu kaçtır?", ("7130", "7140", "7120", "7150"), 0),
+    ("1056 ÷ 132 işleminin sonucu kaçtır?", ("9", "6", "13", "8"), 3),
+    ("12 sayısının %37 değeri kaçtır?", ("2.4400000000000004", "9.440000000000001", "4.44", "5.44"), 2),
+    ("29 + 66 işleminin sonucu kaçtır?", ("100", "95", "96", "93"), 1),
+    ("58 - 46 işleminin sonucu kaçtır?", ("12", "22", "2", "32"), 0),
+    ("63 × 41 işleminin sonucu kaçtır?", ("2584", "2581", "2588", "2583"), 3),
+    ("5600 ÷ 80 işleminin sonucu kaçtır?", ("68", "75", "70", "71"), 2),
+    ("97 sayısının %16 değeri kaçtır?", ("20.52", "15.52", "16.52", "13.52"), 1),
+    ("114 + 45 işleminin sonucu kaçtır?", ("159", "169", "149", "179"), 0),
+    ("205 - 131 işleminin sonucu kaçtır?", ("75", "72", "79", "74"), 3),
+    ("11 × 20 işleminin sonucu kaçtır?", ("218", "225", "220", "221"), 2),
+    ("1372 ÷ 28 işleminin sonucu kaçtır?", ("54", "49", "50", "47"), 1),
+    ("45 sayısının %78 değeri kaçtır?", ("35.1", "45.1", "25.1", "55.1"), 0),
+    ("62 + 24 işleminin sonucu kaçtır?", ("87", "84", "91", "86"), 3),
+    ("132 - 79 işleminin sonucu kaçtır?", ("51", "58", "53", "54"), 2),
+    ("96 × 82 işleminin sonucu kaçtır?", ("7877", "7872", "7873", "7870"), 1),
+    ("3164 ÷ 113 işleminin sonucu kaçtır?", ("28", "38", "18", "48"), 0),
+    ("130 sayısının %57 değeri kaçtır?", ("75.1", "72.1", "79.1", "74.1"), 3),
+    ("147 + 3 işleminin sonucu kaçtır?", ("148", "155", "150", "151"), 2),
+    ("59 - 27 işleminin sonucu kaçtır?", ("37", "32", "33", "30"), 1),
+    ("44 × 61 işleminin sonucu kaçtır?", ("2684", "2694", "2674", "2704"), 0),
+    ("427 ÷ 61 işleminin sonucu kaçtır?", ("8", "5", "12", "7"), 3),
+    ("78 sayısının %36 değeri kaçtır?", ("26.08", "33.08", "28.08", "29.08"), 2),
+    ("95 + 65 işleminin sonucu kaçtır?", ("165", "160", "161", "158"), 1),
+    ("123 - 112 işleminin sonucu kaçtır?", ("11", "21", "1", "31"), 0),
+    ("129 × 40 işleminin sonucu kaçtır?", ("5161", "5158", "5165", "5160"), 3),
+    ("10074 ÷ 146 işleminin sonucu kaçtır?", ("67", "74", "69", "70"), 2),
+    ("26 sayısının %15 değeri kaçtır?", ("8.9", "3.9", "4.9", "1.9"), 1),
+    ("43 + 44 işleminin sonucu kaçtır?", ("87", "97", "77", "107"), 0),
+    ("133 - 60 işleminin sonucu kaçtır?", ("74", "71", "78", "73"), 3),
+    ("77 × 19 işleminin sonucu kaçtır?", ("1461", "1468", "1463", "1464"), 2),
+    ("4512 ÷ 94 işleminin sonucu kaçtır?", ("53", "48", "49", "46"), 1),
+    ("111 sayısının %77 değeri kaçtır?", ("85.47", "95.47", "75.47", "105.47"), 0),
+    ("128 + 23 işleminin sonucu kaçtır?", ("152", "149", "156", "151"), 3),
+    ("197 - 145 işleminin sonucu kaçtır?", ("50", "57", "52", "53"), 2),
+    ("25 × 81 işleminin sonucu kaçtır?", ("2030", "2025", "2026", "2023"), 1),
+    ("1134 ÷ 42 işleminin sonucu kaçtır?", ("27", "37", "17", "47"), 0),
+    ("59 sayısının %56 değeri kaçtır?", ("34.04", "31.04", "38.04", "33.04"), 3),
+    ("76 + 85 işleminin sonucu kaçtır?", ("159", "166", "161", "162"), 2),
+    ("124 - 93 işleminin sonucu kaçtır?", ("36", "31", "32", "29"), 1),
+    ("110 × 60 işleminin sonucu kaçtır?", ("6600", "6610", "6590", "6620"), 0),
+    ("762 ÷ 127 işleminin sonucu kaçtır?", ("7", "4", "11", "6"), 3),
+    ("144 sayısının %35 değeri kaçtır?", ("48.4", "55.4", "50.4", "51.4"), 2),
+    ("24 + 64 işleminin sonucu kaçtır?", ("93", "88", "89", "86"), 1),
+    ("51 - 41 işleminin sonucu kaçtır?", ("10", "20", "0", "30"), 0),
+    ("58 × 39 işleminin sonucu kaçtır?", ("2263", "2260", "2267", "2262"), 3),
+    ("5100 ÷ 75 işleminin sonucu kaçtır?", ("66", "73", "68", "69"), 2),
+    ("92 sayısının %14 değeri kaçtır?", ("17.880000000000003", "12.88", "13.88", "10.88"), 1),
+    ("109 + 43 işleminin sonucu kaçtır?", ("152", "162", "142", "172"), 0),
+    ("198 - 126 işleminin sonucu kaçtır?", ("73", "70", "77", "72"), 3),
+    ("143 × 18 işleminin sonucu kaçtır?", ("2572", "2579", "2574", "2575"), 2),
+    ("1081 ÷ 23 işleminin sonucu kaçtır?", ("52", "47", "48", "45"), 1),
+    ("40 sayısının %76 değeri kaçtır?", ("30.4", "40.4", "20.4", "50.4"), 0),
+    ("57 + 22 işleminin sonucu kaçtır?", ("80", "77", "84", "79"), 3),
+    ("125 - 74 işleminin sonucu kaçtır?", ("49", "56", "51", "52"), 2),
+    ("91 × 80 işleminin sonucu kaçtır?", ("7285", "7280", "7281", "7278"), 1),
+    ("2808 ÷ 108 işleminin sonucu kaçtır?", ("26", "36", "16", "46"), 0),
+    ("125 sayısının %55 değeri kaçtır?", ("69.75", "66.75", "73.75", "68.75"), 3),
+    ("142 + 84 işleminin sonucu kaçtır?", ("224", "231", "226", "227"), 2),
+    ("52 - 22 işleminin sonucu kaçtır?", ("35", "30", "31", "28"), 1),
+    ("39 × 59 işleminin sonucu kaçtır?", ("2301", "2311", "2291", "2321"), 0),
+    ("280 ÷ 56 işleminin sonucu kaçtır?", ("6", "3", "10", "5"), 3),
+    ("73 sayısının %34 değeri kaçtır?", ("22.82", "29.82", "24.82", "25.82"), 2),
+    ("90 + 63 işleminin sonucu kaçtır?", ("158", "153", "154", "151"), 1),
+    ("116 - 107 işleminin sonucu kaçtır?", ("9", "19", "0", "29"), 0),
+    ("124 × 38 işleminin sonucu kaçtır?", ("4713", "4710", "4717", "4712"), 3),
+    ("9447 ÷ 141 işleminin sonucu kaçtır?", ("65", "72", "67", "68"), 2),
+    ("21 sayısının %13 değeri kaçtır?", ("7.73", "2.73", "3.73", "0.73"), 1),
+    ("38 + 42 işleminin sonucu kaçtır?", ("80", "90", "70", "100"), 0),
+    ("126 - 55 işleminin sonucu kaçtır?", ("72", "69", "76", "71"), 3),
+    ("72 × 17 işleminin sonucu kaçtır?", ("1222", "1229", "1224", "1225"), 2),
+    ("4094 ÷ 89 işleminin sonucu kaçtır?", ("51", "46", "47", "44"), 1),
+    ("106 sayısının %75 değeri kaçtır?", ("79.5", "89.5", "69.5", "99.5"), 0),
+    ("123 + 21 işleminin sonucu kaçtır?", ("145", "142", "149", "144"), 3),
+    ("190 - 140 işleminin sonucu kaçtır?", ("48", "55", "50", "51"), 2),
+    ("20 × 79 işleminin sonucu kaçtır?", ("1585", "1580", "1581", "1578"), 1),
+    ("925 ÷ 37 işleminin sonucu kaçtır?", ("25", "35", "15", "45"), 0),
+    ("54 sayısının %54 değeri kaçtır?", ("30.16", "27.16", "34.16", "29.16"), 3),
+    ("71 + 83 işleminin sonucu kaçtır?", ("152", "159", "154", "155"), 2),
+    ("117 - 88 işleminin sonucu kaçtır?", ("34", "29", "30", "27"), 1),
+    ("105 × 58 işleminin sonucu kaçtır?", ("6090", "6100", "6080", "6110"), 0),
+    ("488 ÷ 122 işleminin sonucu kaçtır?", ("5", "2", "9", "4"), 3),
+    ("139 sayısının %33 değeri kaçtır?", ("43.87", "50.87", "45.87", "46.87"), 2),
+    ("19 + 62 işleminin sonucu kaçtır?", ("86", "81", "82", "79"), 1),
+    ("44 - 36 işleminin sonucu kaçtır?", ("8", "18", "0", "28"), 0),
+    ("53 × 37 işleminin sonucu kaçtır?", ("1962", "1959", "1966", "1961"), 3),
+    ("4620 ÷ 70 işleminin sonucu kaçtır?", ("64", "71", "66", "67"), 2),
+    ("87 sayısının %12 değeri kaçtır?", ("15.44", "10.44", "11.44", "8.44"), 1),
+    ("104 + 41 işleminin sonucu kaçtır?", ("145", "155", "135", "165"), 0),
+    ("191 - 121 işleminin sonucu kaçtır?", ("71", "68", "75", "70"), 3),
+    ("138 × 16 işleminin sonucu kaçtır?", ("2206", "2213", "2208", "2209"), 2),
+    ("810 ÷ 18 işleminin sonucu kaçtır?", ("50", "45", "46", "43"), 1),
+    ("35 sayısının %74 değeri kaçtır?", ("25.9", "35.9", "15.899999999999999", "45.9"), 0),
+    ("52 + 20 işleminin sonucu kaçtır?", ("73", "70", "77", "72"), 3),
+    ("118 - 69 işleminin sonucu kaçtır?", ("47", "54", "49", "50"), 2),
+    ("86 × 78 işleminin sonucu kaçtır?", ("6713", "6708", "6709", "6706"), 1),
+    ("2472 ÷ 103 işleminin sonucu kaçtır?", ("24", "34", "14", "44"), 0),
+    ("120 sayısının %53 değeri kaçtır?", ("64.6", "61.6", "68.6", "63.6"), 3),
+    ("137 + 82 işleminin sonucu kaçtır?", ("217", "224", "219", "220"), 2),
+    ("45 - 17 işleminin sonucu kaçtır?", ("33", "28", "29", "26"), 1),
+    ("34 × 57 işleminin sonucu kaçtır?", ("1938", "1948", "1928", "1958"), 0),
+    ("153 ÷ 51 işleminin sonucu kaçtır?", ("4", "1", "8", "3"), 3),
+    ("68 sayısının %32 değeri kaçtır?", ("19.76", "26.76", "21.76", "22.76"), 2),
+    ("85 + 61 işleminin sonucu kaçtır?", ("151", "146", "147", "144"), 1),
+    ("109 - 102 işleminin sonucu kaçtır?", ("7", "17", "0", "27"), 0),
+    ("119 × 36 işleminin sonucu kaçtır?", ("4285", "4282", "4289", "4284"), 3),
+    ("8840 ÷ 136 işleminin sonucu kaçtır?", ("63", "70", "65", "66"), 2),
+    ("16 sayısının %11 değeri kaçtır?", ("6.76", "1.76", "2.76", "-0.24"), 1),
+    ("33 + 40 işleminin sonucu kaçtır?", ("73", "83", "63", "93"), 0),
+    ("119 - 50 işleminin sonucu kaçtır?", ("70", "67", "74", "69"), 3),
+    ("67 × 15 işleminin sonucu kaçtır?", ("1003", "1010", "1005", "1006"), 2),
+    ("3696 ÷ 84 işleminin sonucu kaçtır?", ("49", "44", "45", "42"), 1),
+    ("101 sayısının %73 değeri kaçtır?", ("73.73", "83.73", "63.730000000000004", "93.73"), 0),
+    ("118 + 19 işleminin sonucu kaçtır?", ("138", "135", "142", "137"), 3),
+    ("183 - 135 işleminin sonucu kaçtır?", ("46", "53", "48", "49"), 2),
+    ("15 × 77 işleminin sonucu kaçtır?", ("1160", "1155", "1156", "1153"), 1),
+    ("736 ÷ 32 işleminin sonucu kaçtır?", ("23", "33", "13", "43"), 0),
+    ("49 sayısının %52 değeri kaçtır?", ("26.48", "23.48", "30.48", "25.48"), 3),
+    ("66 + 81 işleminin sonucu kaçtır?", ("145", "152", "147", "148"), 2),
+    ("110 - 83 işleminin sonucu kaçtır?", ("32", "27", "28", "25"), 1),
+    ("100 × 56 işleminin sonucu kaçtır?", ("5600", "5610", "5590", "5620"), 0),
+    ("9945 ÷ 117 işleminin sonucu kaçtır?", ("86", "83", "90", "85"), 3),
+    ("134 sayısının %31 değeri kaçtır?", ("39.54", "46.54", "41.54", "42.54"), 2),
+    ("14 + 60 işleminin sonucu kaçtır?", ("79", "74", "75", "72"), 1),
+    ("37 - 31 işleminin sonucu kaçtır?", ("6", "16", "0", "26"), 0),
+    ("48 × 35 işleminin sonucu kaçtır?", ("1681", "1678", "1685", "1680"), 3),
+    ("4160 ÷ 65 işleminin sonucu kaçtır?", ("62", "69", "64", "65"), 2),
+    ("82 sayısının %10 değeri kaçtır?", ("13.2", "8.2", "9.2", "6.199999999999999"), 1),
+    ("99 + 39 işleminin sonucu kaçtır?", ("138", "148", "128", "158"), 0),
+    ("184 - 116 işleminin sonucu kaçtır?", ("69", "66", "73", "68"), 3),
+    ("133 × 14 işleminin sonucu kaçtır?", ("1860", "1867", "1862", "1863"), 2),
+    ("559 ÷ 13 işleminin sonucu kaçtır?", ("48", "43", "44", "41"), 1),
+    ("30 sayısının %72 değeri kaçtır?", ("21.6", "31.6", "11.600000000000001", "41.6"), 0),
+    ("47 + 18 işleminin sonucu kaçtır?", ("66", "63", "70", "65"), 3),
+    ("111 - 64 işleminin sonucu kaçtır?", ("45", "52", "47", "48"), 2),
+    ("81 × 76 işleminin sonucu kaçtır?", ("6161", "6156", "6157", "6154"), 1),
+    ("2156 ÷ 98 işleminin sonucu kaçtır?", ("22", "32", "12", "42"), 0),
+    ("115 sayısının %51 değeri kaçtır?", ("59.65", "56.65", "63.65", "58.65"), 3),
+    ("132 + 80 işleminin sonucu kaçtır?", ("210", "217", "212", "213"), 2),
+    ("38 - 12 işleminin sonucu kaçtır?", ("31", "26", "27", "24"), 1),
+    ("29 × 55 işleminin sonucu kaçtır?", ("1595", "1605", "1585", "1615"), 0),
+    ("3864 ÷ 46 işleminin sonucu kaçtır?", ("85", "82", "89", "84"), 3),
+    ("63 sayısının %30 değeri kaçtır?", ("16.9", "23.9", "18.9", "19.9"), 2),
+    ("80 + 59 işleminin sonucu kaçtır?", ("144", "139", "140", "137"), 1),
+    ("102 - 97 işleminin sonucu kaçtır?", ("5", "15", "0", "25"), 0),
+    ("114 × 34 işleminin sonucu kaçtır?", ("3877", "3874", "3881", "3876"), 3),
+    ("8253 ÷ 131 işleminin sonucu kaçtır?", ("61", "68", "63", "64"), 2),
+    ("11 sayısının %9 değeri kaçtır?", ("5.99", "0.99", "1.99", "-1.01"), 1),
+    ("28 + 38 işleminin sonucu kaçtır?", ("66", "76", "56", "86"), 0),
+    ("112 - 45 işleminin sonucu kaçtır?", ("68", "65", "72", "67"), 3),
+    ("62 × 13 işleminin sonucu kaçtır?", ("804", "811", "806", "807"), 2),
+    ("3318 ÷ 79 işleminin sonucu kaçtır?", ("47", "42", "43", "40"), 1),
+    ("96 sayısının %71 değeri kaçtır?", ("68.16", "78.16", "58.16", "88.16"), 0),
+    ("113 + 17 işleminin sonucu kaçtır?", ("131", "128", "135", "130"), 3),
+    ("176 - 130 işleminin sonucu kaçtır?", ("44", "51", "46", "47"), 2),
+    ("147 × 75 işleminin sonucu kaçtır?", ("11030", "11025", "11026", "11023"), 1),
+    ("567 ÷ 27 işleminin sonucu kaçtır?", ("21", "31", "11", "41"), 0),
+    ("44 sayısının %50 değeri kaçtır?", ("23", "20", "27", "22"), 3),
+    ("61 + 79 işleminin sonucu kaçtır?", ("138", "145", "140", "141"), 2),
+    ("103 - 78 işleminin sonucu kaçtır?", ("30", "25", "26", "23"), 1),
+    ("95 × 54 işleminin sonucu kaçtır?", ("5130", "5140", "5120", "5150"), 0),
+    ("9296 ÷ 112 işleminin sonucu kaçtır?", ("84", "81", "88", "83"), 3),
+    ("129 sayısının %29 değeri kaçtır?", ("35.41", "42.41", "37.41", "38.41"), 2),
+    ("146 + 58 işleminin sonucu kaçtır?", ("209", "204", "205", "202"), 1),
+    ("30 - 26 işleminin sonucu kaçtır?", ("4", "14", "0", "24"), 0),
+    ("43 × 33 işleminin sonucu kaçtır?", ("1420", "1417", "1424", "1419"), 3),
+    ("3720 ÷ 60 işleminin sonucu kaçtır?", ("60", "67", "62", "63"), 2),
+    ("77 sayısının %8 değeri kaçtır?", ("11.16", "6.16", "7.16", "4.16"), 1),
+    ("94 + 37 işleminin sonucu kaçtır?", ("131", "141", "121", "151"), 0),
+    ("177 - 111 işleminin sonucu kaçtır?", ("67", "64", "71", "66"), 3),
+    ("128 × 12 işleminin sonucu kaçtır?", ("1534", "1541", "1536", "1537"), 2),
+    ("5945 ÷ 145 işleminin sonucu kaçtır?", ("46", "41", "42", "39"), 1),
+    ("25 sayısının %70 değeri kaçtır?", ("17.5", "27.5", "7.5", "37.5"), 0),
+    ("42 + 16 işleminin sonucu kaçtır?", ("59", "56", "63", "58"), 3),
+    ("104 - 59 işleminin sonucu kaçtır?", ("43", "50", "45", "46"), 2),
+    ("76 × 74 işleminin sonucu kaçtır?", ("5629", "5624", "5625", "5622"), 1),
+    ("1860 ÷ 93 işleminin sonucu kaçtır?", ("20", "30", "10", "40"), 0),
+    ("110 sayısının %49 değeri kaçtır?", ("54.9", "51.9", "58.9", "53.9"), 3),
+    ("127 + 78 işleminin sonucu kaçtır?", ("203", "210", "205", "206"), 2),
+    ("168 - 144 işleminin sonucu kaçtır?", ("29", "24", "25", "22"), 1),
+    ("24 × 53 işleminin sonucu kaçtır?", ("1272", "1282", "1262", "1292"), 0),
+    ("3362 ÷ 41 işleminin sonucu kaçtır?", ("83", "80", "87", "82"), 3),
+    ("58 sayısının %28 değeri kaçtır?", ("14.239999999999998", "21.24", "16.24", "17.24"), 2),
+    ("75 + 57 işleminin sonucu kaçtır?", ("137", "132", "133", "130"), 1),
+    ("95 - 92 işleminin sonucu kaçtır?", ("3", "13", "0", "23"), 0),
+    ("109 × 32 işleminin sonucu kaçtır?", ("3489", "3486", "3493", "3488"), 3),
+    ("7686 ÷ 126 işleminin sonucu kaçtır?", ("59", "66", "61", "62"), 2),
+    ("143 sayısının %7 değeri kaçtır?", ("15.01", "10.01", "11.01", "8.01"), 1),
+    ("23 + 36 işleminin sonucu kaçtır?", ("59", "69", "49", "79"), 0),
+)
+
+def get_questions(limit=20, difficulty=None):
+    import random
+    pool=list(QUESTIONS)
+    if difficulty=="easy": pool=pool[:300]
+    elif difficulty=="medium": pool=pool[300:700]
+    elif difficulty=="hard": pool=pool[700:]
+    random.shuffle(pool)
+    return pool[:max(1,min(100,int(limit)))]
+
+def validate_question_bank():
+    errors=[]
+    for index,item in enumerate(QUESTIONS):
+        if len(item)!=3: errors.append((index,"shape")); continue
+        question,options,answer=item
+        if not question or len(options)!=4: errors.append((index,"options"))
+        if not 0<=answer<4: errors.append((index,"answer-index"))
+        if len(set(options))!=4: errors.append((index,"duplicate-options"))
+        if options[answer] not in options: errors.append((index,"answer-missing"))
+    return errors
+
+
+# ===== INLINE: game_question_bank_az.py =====
+"""Azərbaycan dilində 1000 orijinal riyaziyyat viktorina sualı."""
+QUESTIONS_AZ = (
+    ("60 - 28 əməliyyatının nəticəsi neçədir?", ("33", "30", "37", "32"), 3),
+    ("45 × 61 hasilini tapın.", ("2743", "2750", "2745", "2746"), 2),
+    ("434 ədədini 62-ə böldükdə nəticə neçə olar?", ("12", "7", "8", "5"), 1),
+    ("79 ədədinin 36% hissəsi neçədir?", ("28.44", "38.44", "18.44", "48.44"), 0),
+    ("96 + 65 əməliyyatının nəticəsi neçədir?", ("162", "159", "166", "161"), 3),
+    ("124 - 113 əməliyyatının nəticəsi neçədir?", ("9", "16", "11", "12"), 2),
+    ("130 × 40 hasilini tapın.", ("5205", "5200", "5201", "5198"), 1),
+    ("10143 ədədini 147-ə böldükdə nəticə neçə olar?", ("69", "79", "59", "89"), 0),
+    ("27 ədədinin 15% hissəsi neçədir?", ("5.05", "2.05", "9.05", "4.05"), 3),
+    ("44 + 44 əməliyyatının nəticəsi neçədir?", ("86", "93", "88", "89"), 2),
+    ("134 - 61 əməliyyatının nəticəsi neçədir?", ("78", "73", "74", "71"), 1),
+    ("78 × 19 hasilini tapın.", ("1482", "1492", "1472", "1502"), 0),
+    ("4560 ədədini 95-ə böldükdə nəticə neçə olar?", ("49", "46", "53", "48"), 3),
+    ("112 ədədinin 77% hissəsi neçədir?", ("84.24", "91.24", "86.24", "87.24"), 2),
+    ("129 + 23 əməliyyatının nəticəsi neçədir?", ("157", "152", "153", "150"), 1),
+    ("198 - 146 əməliyyatının nəticəsi neçədir?", ("52", "62", "42", "72"), 0),
+    ("26 × 81 hasilini tapın.", ("2107", "2104", "2111", "2106"), 3),
+    ("1161 ədədini 43-ə böldükdə nəticə neçə olar?", ("25", "32", "27", "28"), 2),
+    ("60 ədədinin 56% hissəsi neçədir?", ("38.6", "33.6", "34.6", "31.6"), 1),
+    ("77 + 85 əməliyyatının nəticəsi neçədir?", ("162", "172", "152", "182"), 0),
+    ("125 - 94 əməliyyatının nəticəsi neçədir?", ("32", "29", "36", "31"), 3),
+    ("111 × 60 hasilini tapın.", ("6658", "6665", "6660", "6661"), 2),
+    ("768 ədədini 128-ə böldükdə nəticə neçə olar?", ("11", "6", "7", "4"), 1),
+    ("145 ədədinin 35% hissəsi neçədir?", ("50.75", "60.75", "40.75", "70.75"), 0),
+    ("25 + 64 əməliyyatının nəticəsi neçədir?", ("90", "87", "94", "89"), 3),
+    ("52 - 42 əməliyyatının nəticəsi neçədir?", ("8", "15", "10", "11"), 2),
+    ("59 × 39 hasilini tapın.", ("2306", "2301", "2302", "2299"), 1),
+    ("5168 ədədini 76-ə böldükdə nəticə neçə olar?", ("68", "78", "58", "88"), 0),
+    ("93 ədədinin 14% hissəsi neçədir?", ("14.02", "11.02", "18.02", "13.02"), 3),
+    ("110 + 43 əməliyyatının nəticəsi neçədir?", ("151", "158", "153", "154"), 2),
+    ("199 - 127 əməliyyatının nəticəsi neçədir?", ("77", "72", "73", "70"), 1),
+    ("144 × 18 hasilini tapın.", ("2592", "2602", "2582", "2612"), 0),
+    ("1128 ədədini 24-ə böldükdə nəticə neçə olar?", ("48", "45", "52", "47"), 3),
+    ("41 ədədinin 76% hissəsi neçədir?", ("29.16", "36.16", "31.16", "32.16"), 2),
+    ("58 + 22 əməliyyatının nəticəsi neçədir?", ("85", "80", "81", "78"), 1),
+    ("126 - 75 əməliyyatının nəticəsi neçədir?", ("51", "61", "41", "71"), 0),
+    ("92 × 80 hasilini tapın.", ("7361", "7358", "7365", "7360"), 3),
+    ("2834 ədədini 109-ə böldükdə nəticə neçə olar?", ("24", "31", "26", "27"), 2),
+    ("126 ədədinin 55% hissəsi neçədir?", ("74.3", "69.3", "70.3", "67.3"), 1),
+    ("143 + 84 əməliyyatının nəticəsi neçədir?", ("227", "237", "217", "247"), 0),
+    ("53 - 23 əməliyyatının nəticəsi neçədir?", ("31", "28", "35", "30"), 3),
+    ("40 × 59 hasilini tapın.", ("2358", "2365", "2360", "2361"), 2),
+    ("285 ədədini 57-ə böldükdə nəticə neçə olar?", ("10", "5", "6", "3"), 1),
+    ("74 ədədinin 34% hissəsi neçədir?", ("25.16", "35.16", "15.16", "45.16"), 0),
+    ("91 + 63 əməliyyatının nəticəsi neçədir?", ("155", "152", "159", "154"), 3),
+    ("117 - 108 əməliyyatının nəticəsi neçədir?", ("7", "14", "9", "10"), 2),
+    ("125 × 38 hasilini tapın.", ("4755", "4750", "4751", "4748"), 1),
+    ("9514 ədədini 142-ə böldükdə nəticə neçə olar?", ("67", "77", "57", "87"), 0),
+    ("22 ədədinin 13% hissəsi neçədir?", ("3.86", "0.8599999999999999", "7.859999999999999", "2.86"), 3),
+    ("39 + 42 əməliyyatının nəticəsi neçədir?", ("79", "86", "81", "82"), 2),
+    ("127 - 56 əməliyyatının nəticəsi neçədir?", ("76", "71", "72", "69"), 1),
+    ("73 × 17 hasilini tapın.", ("1241", "1251", "1231", "1261"), 0),
+    ("4140 ədədini 90-ə böldükdə nəticə neçə olar?", ("47", "44", "51", "46"), 3),
+    ("107 ədədinin 75% hissəsi neçədir?", ("78.25", "85.25", "80.25", "81.25"), 2),
+    ("124 + 21 əməliyyatının nəticəsi neçədir?", ("150", "145", "146", "143"), 1),
+    ("191 - 141 əməliyyatının nəticəsi neçədir?", ("50", "60", "40", "70"), 0),
+    ("21 × 79 hasilini tapın.", ("1660", "1657", "1664", "1659"), 3),
+    ("950 ədədini 38-ə böldükdə nəticə neçə olar?", ("23", "30", "25", "26"), 2),
+    ("55 ədədinin 54% hissəsi neçədir?", ("34.7", "29.7", "30.7", "27.7"), 1),
+    ("72 + 83 əməliyyatının nəticəsi neçədir?", ("155", "165", "145", "175"), 0),
+    ("118 - 89 əməliyyatının nəticəsi neçədir?", ("30", "27", "34", "29"), 3),
+    ("106 × 58 hasilini tapın.", ("6146", "6153", "6148", "6149"), 2),
+    ("492 ədədini 123-ə böldükdə nəticə neçə olar?", ("9", "4", "5", "2"), 1),
+    ("140 ədədinin 33% hissəsi neçədir?", ("46.2", "56.2", "36.2", "66.2"), 0),
+    ("20 + 62 əməliyyatının nəticəsi neçədir?", ("83", "80", "87", "82"), 3),
+    ("45 - 37 əməliyyatının nəticəsi neçədir?", ("6", "13", "8", "9"), 2),
+    ("54 × 37 hasilini tapın.", ("2003", "1998", "1999", "1996"), 1),
+    ("4686 ədədini 71-ə böldükdə nəticə neçə olar?", ("66", "76", "56", "86"), 0),
+    ("88 ədədinin 12% hissəsi neçədir?", ("11.56", "8.56", "15.56", "10.56"), 3),
+    ("105 + 41 əməliyyatının nəticəsi neçədir?", ("144", "151", "146", "147"), 2),
+    ("192 - 122 əməliyyatının nəticəsi neçədir?", ("75", "70", "71", "68"), 1),
+    ("139 × 16 hasilini tapın.", ("2224", "2234", "2214", "2244"), 0),
+    ("855 ədədini 19-ə böldükdə nəticə neçə olar?", ("46", "43", "50", "45"), 3),
+    ("36 ədədinin 74% hissəsi neçədir?", ("24.64", "31.64", "26.64", "27.64"), 2),
+    ("53 + 20 əməliyyatının nəticəsi neçədir?", ("78", "73", "74", "71"), 1),
+    ("119 - 70 əməliyyatının nəticəsi neçədir?", ("49", "59", "39", "69"), 0),
+    ("87 × 78 hasilini tapın.", ("6787", "6784", "6791", "6786"), 3),
+    ("2496 ədədini 104-ə böldükdə nəticə neçə olar?", ("22", "29", "24", "25"), 2),
+    ("121 ədədinin 53% hissəsi neçədir?", ("69.13", "64.13", "65.13", "62.129999999999995"), 1),
+    ("138 + 82 əməliyyatının nəticəsi neçədir?", ("220", "230", "210", "240"), 0),
+    ("46 - 18 əməliyyatının nəticəsi neçədir?", ("29", "26", "33", "28"), 3),
+    ("35 × 57 hasilini tapın.", ("1993", "2000", "1995", "1996"), 2),
+    ("156 ədədini 52-ə böldükdə nəticə neçə olar?", ("8", "3", "4", "1"), 1),
+    ("69 ədədinin 32% hissəsi neçədir?", ("22.08", "32.08", "12.079999999999998", "42.08"), 0),
+    ("86 + 61 əməliyyatının nəticəsi neçədir?", ("148", "145", "152", "147"), 3),
+    ("110 - 103 əməliyyatının nəticəsi neçədir?", ("5", "12", "7", "8"), 2),
+    ("120 × 36 hasilini tapın.", ("4325", "4320", "4321", "4318"), 1),
+    ("8905 ədədini 137-ə böldükdə nəticə neçə olar?", ("65", "75", "55", "85"), 0),
+    ("17 ədədinin 11% hissəsi neçədir?", ("2.87", "-0.1299999999999999", "6.87", "1.87"), 3),
+    ("34 + 40 əməliyyatının nəticəsi neçədir?", ("72", "79", "74", "75"), 2),
+    ("120 - 51 əməliyyatının nəticəsi neçədir?", ("74", "69", "70", "67"), 1),
+    ("68 × 15 hasilini tapın.", ("1020", "1030", "1010", "1040"), 0),
+    ("3740 ədədini 85-ə böldükdə nəticə neçə olar?", ("45", "42", "49", "44"), 3),
+    ("102 ədədinin 73% hissəsi neçədir?", ("72.46", "79.46", "74.46", "75.46"), 2),
+    ("119 + 19 əməliyyatının nəticəsi neçədir?", ("143", "138", "139", "136"), 1),
+    ("184 - 136 əməliyyatının nəticəsi neçədir?", ("48", "58", "38", "68"), 0),
+    ("16 × 77 hasilini tapın.", ("1233", "1230", "1237", "1232"), 3),
+    ("759 ədədini 33-ə böldükdə nəticə neçə olar?", ("21", "28", "23", "24"), 2),
+    ("50 ədədinin 52% hissəsi neçədir?", ("31", "26", "27", "24"), 1),
+    ("67 + 81 əməliyyatının nəticəsi neçədir?", ("148", "158", "138", "168"), 0),
+    ("111 - 84 əməliyyatının nəticəsi neçədir?", ("28", "25", "32", "27"), 3),
+    ("101 × 56 hasilini tapın.", ("5654", "5661", "5656", "5657"), 2),
+    ("10030 ədədini 118-ə böldükdə nəticə neçə olar?", ("90", "85", "86", "83"), 1),
+    ("135 ədədinin 31% hissəsi neçədir?", ("41.85", "51.85", "31.85", "61.85"), 0),
+    ("15 + 60 əməliyyatının nəticəsi neçədir?", ("76", "73", "80", "75"), 3),
+    ("38 - 32 əməliyyatının nəticəsi neçədir?", ("4", "11", "6", "7"), 2),
+    ("49 × 35 hasilini tapın.", ("1720", "1715", "1716", "1713"), 1),
+    ("4224 ədədini 66-ə böldükdə nəticə neçə olar?", ("64", "74", "54", "84"), 0),
+    ("83 ədədinin 10% hissəsi neçədir?", ("9.3", "6.300000000000001", "13.3", "8.3"), 3),
+    ("100 + 39 əməliyyatının nəticəsi neçədir?", ("137", "144", "139", "140"), 2),
+    ("185 - 117 əməliyyatının nəticəsi neçədir?", ("73", "68", "69", "66"), 1),
+    ("134 × 14 hasilini tapın.", ("1876", "1886", "1866", "1896"), 0),
+    ("602 ədədini 14-ə böldükdə nəticə neçə olar?", ("44", "41", "48", "43"), 3),
+    ("31 ədədinin 72% hissəsi neçədir?", ("20.32", "27.32", "22.32", "23.32"), 2),
+    ("48 + 18 əməliyyatının nəticəsi neçədir?", ("71", "66", "67", "64"), 1),
+    ("112 - 65 əməliyyatının nəticəsi neçədir?", ("47", "57", "37", "67"), 0),
+    ("82 × 76 hasilini tapın.", ("6233", "6230", "6237", "6232"), 3),
+    ("2178 ədədini 99-ə böldükdə nəticə neçə olar?", ("20", "27", "22", "23"), 2),
+    ("116 ədədinin 51% hissəsi neçədir?", ("64.16", "59.16", "60.16", "57.16"), 1),
+    ("133 + 80 əməliyyatının nəticəsi neçədir?", ("213", "223", "203", "233"), 0),
+    ("39 - 13 əməliyyatının nəticəsi neçədir?", ("27", "24", "31", "26"), 3),
+    ("30 × 55 hasilini tapın.", ("1648", "1655", "1650", "1651"), 2),
+    ("3948 ədədini 47-ə böldükdə nəticə neçə olar?", ("89", "84", "85", "82"), 1),
+    ("64 ədədinin 30% hissəsi neçədir?", ("19.2", "29.2", "9.2", "39.2"), 0),
+    ("81 + 59 əməliyyatının nəticəsi neçədir?", ("141", "138", "145", "140"), 3),
+    ("103 - 98 əməliyyatının nəticəsi neçədir?", ("3", "10", "5", "6"), 2),
+    ("115 × 34 hasilini tapın.", ("3915", "3910", "3911", "3908"), 1),
+    ("8316 ədədini 132-ə böldükdə nəticə neçə olar?", ("63", "73", "53", "83"), 0),
+    ("12 ədədinin 9% hissəsi neçədir?", ("2.08", "-0.9199999999999999", "6.08", "1.08"), 3),
+    ("29 + 38 əməliyyatının nəticəsi neçədir?", ("65", "72", "67", "68"), 2),
+    ("113 - 46 əməliyyatının nəticəsi neçədir?", ("72", "67", "68", "65"), 1),
+    ("63 × 13 hasilini tapın.", ("819", "829", "809", "839"), 0),
+    ("3360 ədədini 80-ə böldükdə nəticə neçə olar?", ("43", "40", "47", "42"), 3),
+    ("97 ədədinin 71% hissəsi neçədir?", ("66.87", "73.87", "68.87", "69.87"), 2),
+    ("114 + 17 əməliyyatının nəticəsi neçədir?", ("136", "131", "132", "129"), 1),
+    ("177 - 131 əməliyyatının nəticəsi neçədir?", ("46", "56", "36", "66"), 0),
+    ("11 × 75 hasilini tapın.", ("826", "823", "830", "825"), 3),
+    ("588 ədədini 28-ə böldükdə nəticə neçə olar?", ("19", "26", "21", "22"), 2),
+    ("45 ədədinin 50% hissəsi neçədir?", ("27.5", "22.5", "23.5", "20.5"), 1),
+    ("62 + 79 əməliyyatının nəticəsi neçədir?", ("141", "151", "131", "161"), 0),
+    ("104 - 79 əməliyyatının nəticəsi neçədir?", ("26", "23", "30", "25"), 3),
+    ("96 × 54 hasilini tapın.", ("5182", "5189", "5184", "5185"), 2),
+    ("9379 ədədini 113-ə böldükdə nəticə neçə olar?", ("88", "83", "84", "81"), 1),
+    ("130 ədədinin 29% hissəsi neçədir?", ("37.7", "47.7", "27.700000000000003", "57.7"), 0),
+    ("147 + 58 əməliyyatının nəticəsi neçədir?", ("206", "203", "210", "205"), 3),
+    ("31 - 27 əməliyyatının nəticəsi neçədir?", ("2", "9", "4", "5"), 2),
+    ("44 × 33 hasilini tapın.", ("1457", "1452", "1453", "1450"), 1),
+    ("3782 ədədini 61-ə böldükdə nəticə neçə olar?", ("62", "72", "52", "82"), 0),
+    ("78 ədədinin 8% hissəsi neçədir?", ("7.24", "4.24", "11.24", "6.24"), 3),
+    ("95 + 37 əməliyyatının nəticəsi neçədir?", ("130", "137", "132", "133"), 2),
+    ("178 - 112 əməliyyatının nəticəsi neçədir?", ("71", "66", "67", "64"), 1),
+    ("129 × 12 hasilini tapın.", ("1548", "1558", "1538", "1568"), 0),
+    ("5986 ədədini 146-ə böldükdə nəticə neçə olar?", ("42", "39", "46", "41"), 3),
+    ("26 ədədinin 70% hissəsi neçədir?", ("16.2", "23.2", "18.2", "19.2"), 2),
+    ("43 + 16 əməliyyatının nəticəsi neçədir?", ("64", "59", "60", "57"), 1),
+    ("105 - 60 əməliyyatının nəticəsi neçədir?", ("45", "55", "35", "65"), 0),
+    ("77 × 74 hasilini tapın.", ("5699", "5696", "5703", "5698"), 3),
+    ("1880 ədədini 94-ə böldükdə nəticə neçə olar?", ("18", "25", "20", "21"), 2),
+    ("111 ədədinin 49% hissəsi neçədir?", ("59.39", "54.39", "55.39", "52.39"), 1),
+    ("128 + 78 əməliyyatının nəticəsi neçədir?", ("206", "216", "196", "226"), 0),
+    ("169 - 145 əməliyyatının nəticəsi neçədir?", ("25", "22", "29", "24"), 3),
+    ("25 × 53 hasilini tapın.", ("1323", "1330", "1325", "1326"), 2),
+    ("3444 ədədini 42-ə böldükdə nəticə neçə olar?", ("87", "82", "83", "80"), 1),
+    ("59 ədədinin 28% hissəsi neçədir?", ("16.52", "26.52", "6.52", "36.519999999999996"), 0),
+    ("76 + 57 əməliyyatının nəticəsi neçədir?", ("134", "131", "138", "133"), 3),
+    ("96 - 93 əməliyyatının nəticəsi neçədir?", ("1", "8", "3", "4"), 2),
+    ("110 × 32 hasilini tapın.", ("3525", "3520", "3521", "3518"), 1),
+    ("7747 ədədini 127-ə böldükdə nəticə neçə olar?", ("61", "71", "51", "81"), 0),
+    ("144 ədədinin 7% hissəsi neçədir?", ("11.08", "8.08", "15.08", "10.08"), 3),
+    ("24 + 36 əməliyyatının nəticəsi neçədir?", ("58", "65", "60", "61"), 2),
+    ("106 - 41 əməliyyatının nəticəsi neçədir?", ("70", "65", "66", "63"), 1),
+    ("58 × 11 hasilini tapın.", ("638", "648", "628", "658"), 0),
+    ("3000 ədədini 75-ə böldükdə nəticə neçə olar?", ("41", "38", "45", "40"), 3),
+    ("92 ədədinin 69% hissəsi neçədir?", ("61.48", "68.47999999999999", "63.48", "64.47999999999999"), 2),
+    ("109 + 15 əməliyyatının nəticəsi neçədir?", ("129", "124", "125", "122"), 1),
+    ("170 - 126 əməliyyatının nəticəsi neçədir?", ("44", "54", "34", "64"), 0),
+    ("143 × 73 hasilini tapın.", ("10440", "10437", "10444", "10439"), 3),
+    ("437 ədədini 23-ə böldükdə nəticə neçə olar?", ("17", "24", "19", "20"), 2),
+    ("40 ədədinin 48% hissəsi neçədir?", ("24.2", "19.2", "20.2", "17.2"), 1),
+    ("57 + 77 əməliyyatının nəticəsi neçədir?", ("134", "144", "124", "154"), 0),
+    ("97 - 74 əməliyyatının nəticəsi neçədir?", ("24", "21", "28", "23"), 3),
+    ("91 × 52 hasilini tapın.", ("4730", "4737", "4732", "4733"), 2),
+    ("8748 ədədini 108-ə böldükdə nəticə neçə olar?", ("86", "81", "82", "79"), 1),
+    ("125 ədədinin 27% hissəsi neçədir?", ("33.75", "43.75", "23.75", "53.75"), 0),
+    ("142 + 56 əməliyyatının nəticəsi neçədir?", ("199", "196", "203", "198"), 3),
+    ("107 - 22 əməliyyatının nəticəsi neçədir?", ("83", "90", "85", "86"), 2),
+    ("39 × 31 hasilini tapın.", ("1214", "1209", "1210", "1207"), 1),
+    ("3360 ədədini 56-ə böldükdə nəticə neçə olar?", ("60", "70", "50", "80"), 0),
+    ("73 ədədinin 6% hissəsi neçədir?", ("5.38", "2.38", "9.379999999999999", "4.38"), 3),
+    ("90 + 35 əməliyyatının nəticəsi neçədir?", ("123", "130", "125", "126"), 2),
+    ("171 - 107 əməliyyatının nəticəsi neçədir?", ("69", "64", "65", "62"), 1),
+    ("124 × 10 hasilini tapın.", ("1240", "1250", "1230", "1260"), 0),
+    ("5499 ədədini 141-ə böldükdə nəticə neçə olar?", ("40", "37", "44", "39"), 3),
+    ("21 ədədinin 68% hissəsi neçədir?", ("12.28", "19.28", "14.28", "15.28"), 2),
+    ("38 + 14 əməliyyatının nəticəsi neçədir?", ("57", "52", "53", "50"), 1),
+    ("98 - 55 əməliyyatının nəticəsi neçədir?", ("43", "53", "33", "63"), 0),
+    ("72 × 72 hasilini tapın.", ("5185", "5182", "5189", "5184"), 3),
+    ("1602 ədədini 89-ə böldükdə nəticə neçə olar?", ("16", "23", "18", "19"), 2),
+    ("106 ədədinin 47% hissəsi neçədir?", ("54.82", "49.82", "50.82", "47.82"), 1),
+    ("123 + 76 əməliyyatının nəticəsi neçədir?", ("199", "209", "189", "219"), 0),
+    ("162 - 140 əməliyyatının nəticəsi neçədir?", ("23", "20", "27", "22"), 3),
+    ("20 × 51 hasilini tapın.", ("1018", "1025", "1020", "1021"), 2),
+    ("2960 ədədini 37-ə böldükdə nəticə neçə olar?", ("85", "80", "81", "78"), 1),
+    ("54 ədədinin 26% hissəsi neçədir?", ("14.04", "24.04", "4.039999999999999", "34.04"), 0),
+    ("71 + 55 əməliyyatının nəticəsi neçədir?", ("127", "124", "131", "126"), 3),
+    ("172 - 88 əməliyyatının nəticəsi neçədir?", ("82", "89", "84", "85"), 2),
+    ("105 × 30 hasilini tapın.", ("3155", "3150", "3151", "3148"), 1),
+    ("7198 ədədini 122-ə böldükdə nəticə neçə olar?", ("59", "69", "49", "79"), 0),
+    ("139 ədədinin 5% hissəsi neçədir?", ("7.95", "4.95", "11.95", "6.95"), 3),
+    ("19 + 34 əməliyyatının nəticəsi neçədir?", ("51", "58", "53", "54"), 2),
+    ("99 - 36 əməliyyatının nəticəsi neçədir?", ("68", "63", "64", "61"), 1),
+    ("53 × 9 hasilini tapın.", ("477", "487", "467", "497"), 0),
+    ("2660 ədədini 70-ə böldükdə nəticə neçə olar?", ("39", "36", "43", "38"), 3),
+    ("87 ədədinin 67% hissəsi neçədir?", ("56.29", "63.29", "58.29", "59.29"), 2),
+    ("104 + 13 əməliyyatının nəticəsi neçədir?", ("122", "117", "118", "115"), 1),
+    ("163 - 121 əməliyyatının nəticəsi neçədir?", ("42", "52", "32", "62"), 0),
+    ("138 × 71 hasilini tapın.", ("9799", "9796", "9803", "9798"), 3),
+    ("306 ədədini 18-ə böldükdə nəticə neçə olar?", ("15", "22", "17", "18"), 2),
+    ("35 ədədinin 46% hissəsi neçədir?", ("21.1", "16.1", "17.1", "14.100000000000001"), 1),
+    ("52 + 75 əməliyyatının nəticəsi neçədir?", ("127", "137", "117", "147"), 0),
+    ("90 - 69 əməliyyatının nəticəsi neçədir?", ("22", "19", "26", "21"), 3),
+    ("86 × 50 hasilini tapın.", ("4298", "4305", "4300", "4301"), 2),
+    ("8137 ədədini 103-ə böldükdə nəticə neçə olar?", ("84", "79", "80", "77"), 1),
+    ("120 ədədinin 25% hissəsi neçədir?", ("30", "40", "20", "50"), 0),
+    ("137 + 54 əməliyyatının nəticəsi neçədir?", ("192", "189", "196", "191"), 3),
+    ("100 - 17 əməliyyatının nəticəsi neçədir?", ("81", "88", "83", "84"), 2),
+    ("34 × 29 hasilini tapın.", ("991", "986", "987", "984"), 1),
+    ("2958 ədədini 51-ə böldükdə nəticə neçə olar?", ("58", "68", "48", "78"), 0),
+    ("68 ədədinin 4% hissəsi neçədir?", ("3.72", "0.7200000000000002", "7.720000000000001", "2.72"), 3),
+    ("85 + 33 əməliyyatının nəticəsi neçədir?", ("116", "123", "118", "119"), 2),
+    ("164 - 102 əməliyyatının nəticəsi neçədir?", ("67", "62", "63", "60"), 1),
+    ("119 × 8 hasilini tapın.", ("952", "962", "942", "972"), 0),
+    ("5032 ədədini 136-ə böldükdə nəticə neçə olar?", ("38", "35", "42", "37"), 3),
+    ("16 ədədinin 66% hissəsi neçədir?", ("8.56", "15.56", "10.56", "11.56"), 2),
+    ("33 + 12 əməliyyatının nəticəsi neçədir?", ("50", "45", "46", "43"), 1),
+    ("91 - 50 əməliyyatının nəticəsi neçədir?", ("41", "51", "31", "61"), 0),
+    ("67 × 70 hasilini tapın.", ("4691", "4688", "4695", "4690"), 3),
+    ("1344 ədədini 84-ə böldükdə nəticə neçə olar?", ("14", "21", "16", "17"), 2),
+    ("101 ədədinin 45% hissəsi neçədir?", ("50.45", "45.45", "46.45", "43.45"), 1),
+    ("118 + 74 əməliyyatının nəticəsi neçədir?", ("192", "202", "182", "212"), 0),
+    ("155 - 135 əməliyyatının nəticəsi neçədir?", ("21", "18", "25", "20"), 3),
+    ("15 × 49 hasilini tapın.", ("733", "740", "735", "736"), 2),
+    ("2496 ədədini 32-ə böldükdə nəticə neçə olar?", ("83", "78", "79", "76"), 1),
+    ("49 ədədinin 24% hissəsi neçədir?", ("11.76", "21.759999999999998", "1.7599999999999998", "31.759999999999998"), 0),
+    ("66 + 53 əməliyyatının nəticəsi neçədir?", ("120", "117", "124", "119"), 3),
+    ("165 - 83 əməliyyatının nəticəsi neçədir?", ("80", "87", "82", "83"), 2),
+    ("100 × 28 hasilini tapın.", ("2805", "2800", "2801", "2798"), 1),
+    ("6669 ədədini 117-ə böldükdə nəticə neçə olar?", ("57", "67", "47", "77"), 0),
+    ("134 ədədinin 3% hissəsi neçədir?", ("5.02", "2.0199999999999996", "9.02", "4.02"), 3),
+    ("14 + 32 əməliyyatının nəticəsi neçədir?", ("44", "51", "46", "47"), 2),
+    ("92 - 31 əməliyyatının nəticəsi neçədir?", ("66", "61", "62", "59"), 1),
+    ("48 × 7 hasilini tapın.", ("336", "346", "326", "356"), 0),
+    ("2340 ədədini 65-ə böldükdə nəticə neçə olar?", ("37", "34", "41", "36"), 3),
+    ("82 ədədinin 65% hissəsi neçədir?", ("51.3", "58.3", "53.3", "54.3"), 2),
+    ("99 + 11 əməliyyatının nəticəsi neçədir?", ("115", "110", "111", "108"), 1),
+    ("156 - 116 əməliyyatının nəticəsi neçədir?", ("40", "50", "30", "60"), 0),
+    ("133 × 69 hasilini tapın.", ("9178", "9175", "9182", "9177"), 3),
+    ("195 ədədini 13-ə böldükdə nəticə neçə olar?", ("13", "20", "15", "16"), 2),
+    ("30 ədədinin 44% hissəsi neçədir?", ("18.2", "13.2", "14.2", "11.2"), 1),
+    ("47 + 73 əməliyyatının nəticəsi neçədir?", ("120", "130", "110", "140"), 0),
+    ("83 - 64 əməliyyatının nəticəsi neçədir?", ("20", "17", "24", "19"), 3),
+    ("81 × 48 hasilini tapın.", ("3886", "3893", "3888", "3889"), 2),
+    ("7546 ədədini 98-ə böldükdə nəticə neçə olar?", ("82", "77", "78", "75"), 1),
+    ("115 ədədinin 23% hissəsi neçədir?", ("26.45", "36.45", "16.45", "46.45"), 0),
+    ("132 + 52 əməliyyatının nəticəsi neçədir?", ("185", "182", "189", "184"), 3),
+    ("93 - 12 əməliyyatının nəticəsi neçədir?", ("79", "86", "81", "82"), 2),
+    ("29 × 27 hasilini tapın.", ("788", "783", "784", "781"), 1),
+    ("2576 ədədini 46-ə böldükdə nəticə neçə olar?", ("56", "66", "46", "76"), 0),
+    ("63 ədədinin 85% hissəsi neçədir?", ("54.55", "51.55", "58.55", "53.55"), 3),
+    ("80 + 31 əməliyyatının nəticəsi neçədir?", ("109", "116", "111", "112"), 2),
+    ("157 - 97 əməliyyatının nəticəsi neçədir?", ("65", "60", "61", "58"), 1),
+    ("114 × 6 hasilini tapın.", ("684", "694", "674", "704"), 0),
+    ("4585 ədədini 131-ə böldükdə nəticə neçə olar?", ("36", "33", "40", "35"), 3),
+    ("11 ədədinin 64% hissəsi neçədir?", ("5.04", "12.04", "7.04", "8.04"), 2),
+    ("28 + 10 əməliyyatının nəticəsi neçədir?", ("43", "38", "39", "36"), 1),
+    ("84 - 45 əməliyyatının nəticəsi neçədir?", ("39", "49", "29", "59"), 0),
+    ("62 × 68 hasilini tapın.", ("4217", "4214", "4221", "4216"), 3),
+    ("1106 ədədini 79-ə böldükdə nəticə neçə olar?", ("12", "19", "14", "15"), 2),
+    ("96 ədədinin 43% hissəsi neçədir?", ("46.28", "41.28", "42.28", "39.28"), 1),
+    ("113 + 72 əməliyyatının nəticəsi neçədir?", ("185", "195", "175", "205"), 0),
+    ("148 - 130 əməliyyatının nəticəsi neçədir?", ("19", "16", "23", "18"), 3),
+    ("147 × 47 hasilini tapın.", ("6907", "6914", "6909", "6910"), 2),
+    ("2052 ədədini 27-ə böldükdə nəticə neçə olar?", ("81", "76", "77", "74"), 1),
+    ("44 ədədinin 22% hissəsi neçədir?", ("9.68", "19.68", "0", "29.68"), 0),
+    ("61 + 51 əməliyyatının nəticəsi neçədir?", ("113", "110", "117", "112"), 3),
+    ("158 - 78 əməliyyatının nəticəsi neçədir?", ("78", "85", "80", "81"), 2),
+    ("95 × 26 hasilini tapın.", ("2475", "2470", "2471", "2468"), 1),
+    ("6160 ədədini 112-ə böldükdə nəticə neçə olar?", ("55", "65", "45", "75"), 0),
+    ("129 ədədinin 84% hissəsi neçədir?", ("109.36", "106.36", "113.36", "108.36"), 3),
+    ("146 + 30 əməliyyatının nəticəsi neçədir?", ("174", "181", "176", "177"), 2),
+    ("85 - 26 əməliyyatının nəticəsi neçədir?", ("64", "59", "60", "57"), 1),
+    ("43 × 5 hasilini tapın.", ("215", "225", "205", "235"), 0),
+    ("2040 ədədini 60-ə böldükdə nəticə neçə olar?", ("35", "32", "39", "34"), 3),
+    ("77 ədədinin 63% hissəsi neçədir?", ("46.51", "53.51", "48.51", "49.51"), 2),
+    ("94 + 9 əməliyyatının nəticəsi neçədir?", ("108", "103", "104", "101"), 1),
+    ("149 - 111 əməliyyatının nəticəsi neçədir?", ("38", "48", "28", "58"), 0),
+    ("128 × 67 hasilini tapın.", ("8577", "8574", "8581", "8576"), 3),
+    ("1885 ədədini 145-ə böldükdə nəticə neçə olar?", ("11", "18", "13", "14"), 2),
+    ("25 ədədinin 42% hissəsi neçədir?", ("15.5", "10.5", "11.5", "8.5"), 1),
+    ("42 + 71 əməliyyatının nəticəsi neçədir?", ("113", "123", "103", "133"), 0),
+    ("76 - 59 əməliyyatının nəticəsi neçədir?", ("18", "15", "22", "17"), 3),
+    ("76 × 46 hasilini tapın.", ("3494", "3501", "3496", "3497"), 2),
+    ("6975 ədədini 93-ə böldükdə nəticə neçə olar?", ("80", "75", "76", "73"), 1),
+    ("110 ədədinin 21% hissəsi neçədir?", ("23.1", "33.1", "13.100000000000001", "43.1"), 0),
+    ("127 + 50 əməliyyatının nəticəsi neçədir?", ("178", "175", "182", "177"), 3),
+    ("223 - 144 əməliyyatının nəticəsi neçədir?", ("77", "84", "79", "80"), 2),
+    ("24 × 25 hasilini tapın.", ("605", "600", "601", "598"), 1),
+    ("2214 ədədini 41-ə böldükdə nəticə neçə olar?", ("54", "64", "44", "74"), 0),
+    ("58 ədədinin 83% hissəsi neçədir?", ("49.14", "46.14", "53.14", "48.14"), 3),
+    ("75 + 29 əməliyyatının nəticəsi neçədir?", ("102", "109", "104", "105"), 2),
+    ("150 - 92 əməliyyatının nəticəsi neçədir?", ("63", "58", "59", "56"), 1),
+    ("109 × 4 hasilini tapın.", ("436", "446", "426", "456"), 0),
+    ("4158 ədədini 126-ə böldükdə nəticə neçə olar?", ("34", "31", "38", "33"), 3),
+    ("143 ədədinin 62% hissəsi neçədir?", ("86.66", "93.66", "88.66", "89.66"), 2),
+    ("23 + 8 əməliyyatının nəticəsi neçədir?", ("36", "31", "32", "29"), 1),
+    ("77 - 40 əməliyyatının nəticəsi neçədir?", ("37", "47", "27", "57"), 0),
+    ("57 × 66 hasilini tapın.", ("3763", "3760", "3767", "3762"), 3),
+    ("888 ədədini 74-ə böldükdə nəticə neçə olar?", ("10", "17", "12", "13"), 2),
+    ("91 ədədinin 41% hissəsi neçədir?", ("42.31", "37.31", "38.31", "35.31"), 1),
+    ("108 + 70 əməliyyatının nəticəsi neçədir?", ("178", "188", "168", "198"), 0),
+    ("141 - 125 əməliyyatının nəticəsi neçədir?", ("17", "14", "21", "16"), 3),
+    ("142 × 45 hasilini tapın.", ("6388", "6395", "6390", "6391"), 2),
+    ("1628 ədədini 22-ə böldükdə nəticə neçə olar?", ("79", "74", "75", "72"), 1),
+    ("39 ədədinin 20% hissəsi neçədir?", ("7.8", "17.8", "0", "27.8"), 0),
+    ("56 + 49 əməliyyatının nəticəsi neçədir?", ("106", "103", "110", "105"), 3),
+    ("151 - 73 əməliyyatının nəticəsi neçədir?", ("76", "83", "78", "79"), 2),
+    ("90 × 24 hasilini tapın.", ("2165", "2160", "2161", "2158"), 1),
+    ("5671 ədədini 107-ə böldükdə nəticə neçə olar?", ("53", "63", "43", "73"), 0),
+    ("124 ədədinin 82% hissəsi neçədir?", ("102.68", "99.68", "106.68", "101.68"), 3),
+    ("141 + 28 əməliyyatının nəticəsi neçədir?", ("167", "174", "169", "170"), 2),
+    ("78 - 21 əməliyyatının nəticəsi neçədir?", ("62", "57", "58", "55"), 1),
+    ("38 × 3 hasilini tapın.", ("114", "124", "104", "134"), 0),
+    ("1760 ədədini 55-ə böldükdə nəticə neçə olar?", ("33", "30", "37", "32"), 3),
+    ("72 ədədinin 61% hissəsi neçədir?", ("41.92", "48.92", "43.92", "44.92"), 2),
+    ("89 + 7 əməliyyatının nəticəsi neçədir?", ("101", "96", "97", "94"), 1),
+    ("142 - 106 əməliyyatının nəticəsi neçədir?", ("36", "46", "26", "56"), 0),
+    ("123 × 65 hasilini tapın.", ("7996", "7993", "8000", "7995"), 3),
+    ("1540 ədədini 140-ə böldükdə nəticə neçə olar?", ("9", "16", "11", "12"), 2),
+    ("20 ədədinin 40% hissəsi neçədir?", ("13", "8", "9", "6"), 1),
+    ("37 + 69 əməliyyatının nəticəsi neçədir?", ("106", "116", "96", "126"), 0),
+    ("69 - 54 əməliyyatının nəticəsi neçədir?", ("16", "13", "20", "15"), 3),
+    ("71 × 44 hasilini tapın.", ("3122", "3129", "3124", "3125"), 2),
+    ("6424 ədədini 88-ə böldükdə nəticə neçə olar?", ("78", "73", "74", "71"), 1),
+    ("105 ədədinin 19% hissəsi neçədir?", ("19.95", "29.95", "9.95", "39.95"), 0),
+    ("122 + 48 əməliyyatının nəticəsi neçədir?", ("171", "168", "175", "170"), 3),
+    ("216 - 139 əməliyyatının nəticəsi neçədir?", ("75", "82", "77", "78"), 2),
+    ("19 × 23 hasilini tapın.", ("442", "437", "438", "435"), 1),
+    ("1872 ədədini 36-ə böldükdə nəticə neçə olar?", ("52", "62", "42", "72"), 0),
+    ("53 ədədinin 81% hissəsi neçədir?", ("43.93", "40.93", "47.93", "42.93"), 3),
+    ("70 + 27 əməliyyatının nəticəsi neçədir?", ("95", "102", "97", "98"), 2),
+    ("143 - 87 əməliyyatının nəticəsi neçədir?", ("61", "56", "57", "54"), 1),
+    ("104 × 85 hasilini tapın.", ("8840", "8850", "8830", "8860"), 0),
+    ("3751 ədədini 121-ə böldükdə nəticə neçə olar?", ("32", "29", "36", "31"), 3),
+    ("138 ədədinin 60% hissəsi neçədir?", ("80.8", "87.8", "82.8", "83.8"), 2),
+    ("18 + 6 əməliyyatının nəticəsi neçədir?", ("29", "24", "25", "22"), 1),
+    ("70 - 35 əməliyyatının nəticəsi neçədir?", ("35", "45", "25", "55"), 0),
+    ("52 × 64 hasilini tapın.", ("3329", "3326", "3333", "3328"), 3),
+    ("690 ədədini 69-ə böldükdə nəticə neçə olar?", ("8", "15", "10", "11"), 2),
+    ("86 ədədinin 39% hissəsi neçədir?", ("38.54", "33.54", "34.54", "31.54"), 1),
+    ("103 + 68 əməliyyatının nəticəsi neçədir?", ("171", "181", "161", "191"), 0),
+    ("134 - 120 əməliyyatının nəticəsi neçədir?", ("15", "12", "19", "14"), 3),
+    ("137 × 43 hasilini tapın.", ("5889", "5896", "5891", "5892"), 2),
+    ("1224 ədədini 17-ə böldükdə nəticə neçə olar?", ("77", "72", "73", "70"), 1),
+    ("34 ədədinin 18% hissəsi neçədir?", ("6.12", "16.12", "0", "26.12"), 0),
+    ("51 + 47 əməliyyatının nəticəsi neçədir?", ("99", "96", "103", "98"), 3),
+    ("144 - 68 əməliyyatının nəticəsi neçədir?", ("74", "81", "76", "77"), 2),
+    ("85 × 22 hasilini tapın.", ("1875", "1870", "1871", "1868"), 1),
+    ("5202 ədədini 102-ə böldükdə nəticə neçə olar?", ("51", "61", "41", "71"), 0),
+    ("119 ədədinin 80% hissəsi neçədir?", ("96.2", "93.2", "100.2", "95.2"), 3),
+    ("136 + 26 əməliyyatının nəticəsi neçədir?", ("160", "167", "162", "163"), 2),
+    ("71 - 16 əməliyyatının nəticəsi neçədir?", ("60", "55", "56", "53"), 1),
+    ("33 × 84 hasilini tapın.", ("2772", "2782", "2762", "2792"), 0),
+    ("1500 ədədini 50-ə böldükdə nəticə neçə olar?", ("31", "28", "35", "30"), 3),
+    ("67 ədədinin 59% hissəsi neçədir?", ("37.53", "44.53", "39.53", "40.53"), 2),
+    ("84 + 5 əməliyyatının nəticəsi neçədir?", ("94", "89", "90", "87"), 1),
+    ("135 - 101 əməliyyatının nəticəsi neçədir?", ("34", "44", "24", "54"), 0),
+    ("118 × 63 hasilini tapın.", ("7435", "7432", "7439", "7434"), 3),
+    ("1215 ədədini 135-ə böldükdə nəticə neçə olar?", ("7", "14", "9", "10"), 2),
+    ("15 ədədinin 38% hissəsi neçədir?", ("10.7", "5.7", "6.7", "3.7"), 1),
+    ("32 + 67 əməliyyatının nəticəsi neçədir?", ("99", "109", "89", "119"), 0),
+    ("62 - 49 əməliyyatının nəticəsi neçədir?", ("14", "11", "18", "13"), 3),
+    ("66 × 42 hasilini tapın.", ("2770", "2777", "2772", "2773"), 2),
+    ("5893 ədədini 83-ə böldükdə nəticə neçə olar?", ("76", "71", "72", "69"), 1),
+    ("100 ədədinin 17% hissəsi neçədir?", ("17", "27", "7", "37"), 0),
+    ("117 + 46 əməliyyatının nəticəsi neçədir?", ("164", "161", "168", "163"), 3),
+    ("209 - 134 əməliyyatının nəticəsi neçədir?", ("73", "80", "75", "76"), 2),
+    ("14 × 21 hasilini tapın.", ("299", "294", "295", "292"), 1),
+    ("1550 ədədini 31-ə böldükdə nəticə neçə olar?", ("50", "60", "40", "70"), 0),
+    ("48 ədədinin 79% hissəsi neçədir?", ("38.92", "35.92", "42.92", "37.92"), 3),
+    ("65 + 25 əməliyyatının nəticəsi neçədir?", ("88", "95", "90", "91"), 2),
+    ("136 - 82 əməliyyatının nəticəsi neçədir?", ("59", "54", "55", "52"), 1),
+    ("99 × 83 hasilini tapın.", ("8217", "8227", "8207", "8237"), 0),
+    ("3364 ədədini 116-ə böldükdə nəticə neçə olar?", ("30", "27", "34", "29"), 3),
+    ("133 ədədinin 58% hissəsi neçədir?", ("75.14", "82.14", "77.14", "78.14"), 2),
+    ("13 + 4 əməliyyatının nəticəsi neçədir?", ("22", "17", "18", "15"), 1),
+    ("63 - 30 əməliyyatının nəticəsi neçədir?", ("33", "43", "23", "53"), 0),
+    ("47 × 62 hasilini tapın.", ("2915", "2912", "2919", "2914"), 3),
+    ("512 ədədini 64-ə böldükdə nəticə neçə olar?", ("6", "13", "8", "9"), 2),
+    ("81 ədədinin 37% hissəsi neçədir?", ("34.97", "29.97", "30.97", "27.97"), 1),
+    ("98 + 66 əməliyyatının nəticəsi neçədir?", ("164", "174", "154", "184"), 0),
+    ("127 - 115 əməliyyatının nəticəsi neçədir?", ("13", "10", "17", "12"), 3),
+    ("132 × 41 hasilini tapın.", ("5410", "5417", "5412", "5413"), 2),
+    ("840 ədədini 12-ə böldükdə nəticə neçə olar?", ("75", "70", "71", "68"), 1),
+    ("29 ədədinin 16% hissəsi neçədir?", ("4.64", "14.64", "0", "24.64"), 0),
+    ("46 + 45 əməliyyatının nəticəsi neçədir?", ("92", "89", "96", "91"), 3),
+    ("137 - 63 əməliyyatının nəticəsi neçədir?", ("72", "79", "74", "75"), 2),
+    ("80 × 20 hasilini tapın.", ("1605", "1600", "1601", "1598"), 1),
+    ("4753 ədədini 97-ə böldükdə nəticə neçə olar?", ("49", "59", "39", "69"), 0),
+    ("114 ədədinin 78% hissəsi neçədir?", ("89.92", "86.92", "93.92", "88.92"), 3),
+    ("131 + 24 əməliyyatının nəticəsi neçədir?", ("153", "160", "155", "156"), 2),
+    ("64 - 11 əməliyyatının nəticəsi neçədir?", ("58", "53", "54", "51"), 1),
+    ("28 × 82 hasilini tapın.", ("2296", "2306", "2286", "2316"), 0),
+    ("1260 ədədini 45-ə böldükdə nəticə neçə olar?", ("29", "26", "33", "28"), 3),
+    ("62 ədədinin 57% hissəsi neçədir?", ("33.34", "40.34", "35.34", "36.34"), 2),
+    ("79 + 3 əməliyyatının nəticəsi neçədir?", ("87", "82", "83", "80"), 1),
+    ("128 - 96 əməliyyatının nəticəsi neçədir?", ("32", "42", "22", "52"), 0),
+    ("113 × 61 hasilini tapın.", ("6894", "6891", "6898", "6893"), 3),
+    ("910 ədədini 130-ə böldükdə nəticə neçə olar?", ("5", "12", "7", "8"), 2),
+    ("147 ədədinin 36% hissəsi neçədir?", ("57.92", "52.92", "53.92", "50.92"), 1),
+    ("27 + 65 əməliyyatının nəticəsi neçədir?", ("92", "102", "82", "112"), 0),
+    ("55 - 44 əməliyyatının nəticəsi neçədir?", ("12", "9", "16", "11"), 3),
+    ("61 × 40 hasilini tapın.", ("2438", "2445", "2440", "2441"), 2),
+    ("5382 ədədini 78-ə böldükdə nəticə neçə olar?", ("74", "69", "70", "67"), 1),
+    ("95 ədədinin 15% hissəsi neçədir?", ("14.25", "24.25", "4.25", "34.25"), 0),
+    ("112 + 44 əməliyyatının nəticəsi neçədir?", ("157", "154", "161", "156"), 3),
+    ("202 - 129 əməliyyatının nəticəsi neçədir?", ("71", "78", "73", "74"), 2),
+    ("146 × 19 hasilini tapın.", ("2779", "2774", "2775", "2772"), 1),
+    ("1248 ədədini 26-ə böldükdə nəticə neçə olar?", ("48", "58", "38", "68"), 0),
+    ("43 ədədinin 77% hissəsi neçədir?", ("34.11", "31.11", "38.11", "33.11"), 3),
+    ("60 + 23 əməliyyatının nəticəsi neçədir?", ("81", "88", "83", "84"), 2),
+    ("129 - 77 əməliyyatının nəticəsi neçədir?", ("57", "52", "53", "50"), 1),
+    ("94 × 81 hasilini tapın.", ("7614", "7624", "7604", "7634"), 0),
+    ("2997 ədədini 111-ə böldükdə nəticə neçə olar?", ("28", "25", "32", "27"), 3),
+    ("128 ədədinin 56% hissəsi neçədir?", ("69.68", "76.68", "71.68", "72.68"), 2),
+    ("145 + 85 əməliyyatının nəticəsi neçədir?", ("235", "230", "231", "228"), 1),
+    ("56 - 25 əməliyyatının nəticəsi neçədir?", ("31", "41", "21", "51"), 0),
+    ("42 × 60 hasilini tapın.", ("2521", "2518", "2525", "2520"), 3),
+    ("354 ədədini 59-ə böldükdə nəticə neçə olar?", ("4", "11", "6", "7"), 2),
+    ("76 ədədinin 35% hissəsi neçədir?", ("31.6", "26.6", "27.6", "24.6"), 1),
+    ("93 + 64 əməliyyatının nəticəsi neçədir?", ("157", "167", "147", "177"), 0),
+    ("120 - 110 əməliyyatının nəticəsi neçədir?", ("11", "8", "15", "10"), 3),
+    ("127 × 39 hasilini tapın.", ("4951", "4958", "4953", "4954"), 2),
+    ("9792 ədədini 144-ə böldükdə nəticə neçə olar?", ("73", "68", "69", "66"), 1),
+    ("24 ədədinin 14% hissəsi neçədir?", ("3.36", "13.36", "0", "23.36"), 0),
+    ("41 + 43 əməliyyatının nəticəsi neçədir?", ("85", "82", "89", "84"), 3),
+    ("130 - 58 əməliyyatının nəticəsi neçədir?", ("70", "77", "72", "73"), 2),
+    ("75 × 18 hasilini tapın.", ("1355", "1350", "1351", "1348"), 1),
+    ("4324 ədədini 92-ə böldükdə nəticə neçə olar?", ("47", "57", "37", "67"), 0),
+    ("109 ədədinin 76% hissəsi neçədir?", ("83.84", "80.84", "87.84", "82.84"), 3),
+    ("126 + 22 əməliyyatının nəticəsi neçədir?", ("146", "153", "148", "149"), 2),
+    ("194 - 143 əməliyyatının nəticəsi neçədir?", ("56", "51", "52", "49"), 1),
+    ("23 × 80 hasilini tapın.", ("1840", "1850", "1830", "1860"), 0),
+    ("1040 ədədini 40-ə böldükdə nəticə neçə olar?", ("27", "24", "31", "26"), 3),
+    ("57 ədədinin 55% hissəsi neçədir?", ("29.35", "36.35", "31.35", "32.35"), 2),
+    ("74 + 84 əməliyyatının nəticəsi neçədir?", ("163", "158", "159", "156"), 1),
+    ("121 - 91 əməliyyatının nəticəsi neçədir?", ("30", "40", "20", "50"), 0),
+    ("108 × 59 hasilini tapın.", ("6373", "6370", "6377", "6372"), 3),
+    ("625 ədədini 125-ə böldükdə nəticə neçə olar?", ("3", "10", "5", "6"), 2),
+    ("142 ədədinin 34% hissəsi neçədir?", ("53.28", "48.28", "49.28", "46.28"), 1),
+    ("22 + 63 əməliyyatının nəticəsi neçədir?", ("85", "95", "75", "105"), 0),
+    ("48 - 39 əməliyyatının nəticəsi neçədir?", ("10", "7", "14", "9"), 3),
+    ("56 × 38 hasilini tapın.", ("2126", "2133", "2128", "2129"), 2),
+    ("4891 ədədini 73-ə böldükdə nəticə neçə olar?", ("72", "67", "68", "65"), 1),
+    ("90 ədədinin 13% hissəsi neçədir?", ("11.7", "21.7", "1.6999999999999993", "31.7"), 0),
+    ("107 + 42 əməliyyatının nəticəsi neçədir?", ("150", "147", "154", "149"), 3),
+    ("195 - 124 əməliyyatının nəticəsi neçədir?", ("69", "76", "71", "72"), 2),
+    ("141 × 17 hasilini tapın.", ("2402", "2397", "2398", "2395"), 1),
+    ("966 ədədini 21-ə böldükdə nəticə neçə olar?", ("46", "56", "36", "66"), 0),
+    ("38 ədədinin 75% hissəsi neçədir?", ("29.5", "26.5", "33.5", "28.5"), 3),
+    ("55 + 21 əməliyyatının nəticəsi neçədir?", ("74", "81", "76", "77"), 2),
+    ("122 - 72 əməliyyatının nəticəsi neçədir?", ("55", "50", "51", "48"), 1),
+    ("89 × 79 hasilini tapın.", ("7031", "7041", "7021", "7051"), 0),
+    ("2650 ədədini 106-ə böldükdə nəticə neçə olar?", ("26", "23", "30", "25"), 3),
+    ("123 ədədinin 54% hissəsi neçədir?", ("64.42", "71.42", "66.42", "67.42"), 2),
+    ("140 + 83 əməliyyatının nəticəsi neçədir?", ("228", "223", "224", "221"), 1),
+    ("49 - 20 əməliyyatının nəticəsi neçədir?", ("29", "39", "19", "49"), 0),
+    ("37 × 58 hasilini tapın.", ("2147", "2144", "2151", "2146"), 3),
+    ("216 ədədini 54-ə böldükdə nəticə neçə olar?", ("2", "9", "4", "5"), 2),
+    ("71 ədədinin 33% hissəsi neçədir?", ("28.43", "23.43", "24.43", "21.43"), 1),
+    ("88 + 62 əməliyyatının nəticəsi neçədir?", ("150", "160", "140", "170"), 0),
+    ("113 - 105 əməliyyatının nəticəsi neçədir?", ("9", "6", "13", "8"), 3),
+    ("122 × 37 hasilini tapın.", ("4512", "4519", "4514", "4515"), 2),
+    ("9174 ədədini 139-ə böldükdə nəticə neçə olar?", ("71", "66", "67", "64"), 1),
+    ("19 ədədinin 12% hissəsi neçədir?", ("2.28", "12.28", "0", "22.28"), 0),
+    ("36 + 41 əməliyyatının nəticəsi neçədir?", ("78", "75", "82", "77"), 3),
+    ("123 - 53 əməliyyatının nəticəsi neçədir?", ("68", "75", "70", "71"), 2),
+    ("70 × 16 hasilini tapın.", ("1125", "1120", "1121", "1118"), 1),
+    ("3915 ədədini 87-ə böldükdə nəticə neçə olar?", ("45", "55", "35", "65"), 0),
+    ("104 ədədinin 74% hissəsi neçədir?", ("77.96", "74.96", "81.96", "76.96"), 3),
+    ("121 + 20 əməliyyatının nəticəsi neçədir?", ("139", "146", "141", "142"), 2),
+    ("187 - 138 əməliyyatının nəticəsi neçədir?", ("54", "49", "50", "47"), 1),
+    ("18 × 78 hasilini tapın.", ("1404", "1414", "1394", "1424"), 0),
+    ("840 ədədini 35-ə böldükdə nəticə neçə olar?", ("25", "22", "29", "24"), 3),
+    ("52 ədədinin 53% hissəsi neçədir?", ("25.56", "32.56", "27.56", "28.56"), 2),
+    ("69 + 82 əməliyyatının nəticəsi neçədir?", ("156", "151", "152", "149"), 1),
+    ("114 - 86 əməliyyatının nəticəsi neçədir?", ("28", "38", "18", "48"), 0),
+    ("103 × 57 hasilini tapın.", ("5872", "5869", "5876", "5871"), 3),
+    ("360 ədədini 120-ə böldükdə nəticə neçə olar?", ("1", "8", "3", "4"), 2),
+    ("137 ədədinin 32% hissəsi neçədir?", ("48.84", "43.84", "44.84", "41.84"), 1),
+    ("17 + 61 əməliyyatının nəticəsi neçədir?", ("78", "88", "68", "98"), 0),
+    ("41 - 34 əməliyyatının nəticəsi neçədir?", ("8", "5", "12", "7"), 3),
+    ("51 × 36 hasilini tapın.", ("1834", "1841", "1836", "1837"), 2),
+    ("4420 ədədini 68-ə böldükdə nəticə neçə olar?", ("70", "65", "66", "63"), 1),
+    ("85 ədədinin 11% hissəsi neçədir?", ("9.35", "19.35", "0", "29.35"), 0),
+    ("102 + 40 əməliyyatının nəticəsi neçədir?", ("143", "140", "147", "142"), 3),
+    ("188 - 119 əməliyyatının nəticəsi neçədir?", ("67", "74", "69", "70"), 2),
+    ("136 × 15 hasilini tapın.", ("2045", "2040", "2041", "2038"), 1),
+    ("704 ədədini 16-ə böldükdə nəticə neçə olar?", ("44", "54", "34", "64"), 0),
+    ("33 ədədinin 73% hissəsi neçədir?", ("25.09", "22.09", "29.09", "24.09"), 3),
+    ("50 + 19 əməliyyatının nəticəsi neçədir?", ("67", "74", "69", "70"), 2),
+    ("115 - 67 əməliyyatının nəticəsi neçədir?", ("53", "48", "49", "46"), 1),
+    ("84 × 77 hasilini tapın.", ("6468", "6478", "6458", "6488"), 0),
+    ("2323 ədədini 101-ə böldükdə nəticə neçə olar?", ("24", "21", "28", "23"), 3),
+    ("118 ədədinin 52% hissəsi neçədir?", ("59.36", "66.36", "61.36", "62.36"), 2),
+    ("135 + 81 əməliyyatının nəticəsi neçədir?", ("221", "216", "217", "214"), 1),
+    ("42 - 15 əməliyyatının nəticəsi neçədir?", ("27", "37", "17", "47"), 0),
+    ("32 × 56 hasilini tapın.", ("1793", "1790", "1797", "1792"), 3),
+    ("4165 ədədini 49-ə böldükdə nəticə neçə olar?", ("83", "90", "85", "86"), 2),
+    ("66 ədədinin 31% hissəsi neçədir?", ("25.46", "20.46", "21.46", "18.46"), 1),
+    ("83 + 60 əməliyyatının nəticəsi neçədir?", ("143", "153", "133", "163"), 0),
+    ("106 - 100 əməliyyatının nəticəsi neçədir?", ("7", "4", "11", "6"), 3),
+    ("117 × 35 hasilini tapın.", ("4093", "4100", "4095", "4096"), 2),
+    ("8576 ədədini 134-ə böldükdə nəticə neçə olar?", ("69", "64", "65", "62"), 1),
+    ("14 ədədinin 10% hissəsi neçədir?", ("1.4", "11.4", "0", "21.4"), 0),
+    ("31 + 39 əməliyyatının nəticəsi neçədir?", ("71", "68", "75", "70"), 3),
+    ("116 - 48 əməliyyatının nəticəsi neçədir?", ("66", "73", "68", "69"), 2),
+    ("65 × 14 hasilini tapın.", ("915", "910", "911", "908"), 1),
+    ("3526 ədədini 82-ə böldükdə nəticə neçə olar?", ("43", "53", "33", "63"), 0),
+    ("99 ədədinin 72% hissəsi neçədir?", ("72.28", "69.28", "76.28", "71.28"), 3),
+    ("116 + 18 əməliyyatının nəticəsi neçədir?", ("132", "139", "134", "135"), 2),
+    ("180 - 133 əməliyyatının nəticəsi neçədir?", ("52", "47", "48", "45"), 1),
+    ("13 × 76 hasilini tapın.", ("988", "998", "978", "1008"), 0),
+    ("660 ədədini 30-ə böldükdə nəticə neçə olar?", ("23", "20", "27", "22"), 3),
+    ("47 ədədinin 51% hissəsi neçədir?", ("21.97", "28.97", "23.97", "24.97"), 2),
+    ("64 + 80 əməliyyatının nəticəsi neçədir?", ("149", "144", "145", "142"), 1),
+    ("107 - 81 əməliyyatının nəticəsi neçədir?", ("26", "36", "16", "46"), 0),
+    ("98 × 55 hasilini tapın.", ("5391", "5388", "5395", "5390"), 3),
+    ("9660 ədədini 115-ə böldükdə nəticə neçə olar?", ("82", "89", "84", "85"), 2),
+    ("132 ədədinin 30% hissəsi neçədir?", ("44.6", "39.6", "40.6", "37.6"), 1),
+    ("12 + 59 əməliyyatının nəticəsi neçədir?", ("71", "81", "61", "91"), 0),
+    ("34 - 29 əməliyyatının nəticəsi neçədir?", ("6", "3", "10", "5"), 3),
+    ("46 × 34 hasilini tapın.", ("1562", "1569", "1564", "1565"), 2),
+    ("3969 ədədini 63-ə böldükdə nəticə neçə olar?", ("68", "63", "64", "61"), 1),
+    ("80 ədədinin 9% hissəsi neçədir?", ("7.2", "17.2", "0", "27.2"), 0),
+    ("97 + 38 əməliyyatının nəticəsi neçədir?", ("136", "133", "140", "135"), 3),
+    ("181 - 114 əməliyyatının nəticəsi neçədir?", ("65", "72", "67", "68"), 2),
+    ("131 × 13 hasilini tapın.", ("1708", "1703", "1704", "1701"), 1),
+    ("462 ədədini 11-ə böldükdə nəticə neçə olar?", ("42", "52", "32", "62"), 0),
+    ("28 ədədinin 71% hissəsi neçədir?", ("20.88", "17.88", "24.88", "19.88"), 3),
+    ("45 + 17 əməliyyatının nəticəsi neçədir?", ("60", "67", "62", "63"), 2),
+    ("108 - 62 əməliyyatının nəticəsi neçədir?", ("51", "46", "47", "44"), 1),
+    ("79 × 75 hasilini tapın.", ("5925", "5935", "5915", "5945"), 0),
+    ("2016 ədədini 96-ə böldükdə nəticə neçə olar?", ("22", "19", "26", "21"), 3),
+    ("113 ədədinin 50% hissəsi neçədir?", ("54.5", "61.5", "56.5", "57.5"), 2),
+    ("130 + 79 əməliyyatının nəticəsi neçədir?", ("214", "209", "210", "207"), 1),
+    ("172 - 147 əməliyyatının nəticəsi neçədir?", ("25", "35", "15", "45"), 0),
+    ("27 × 54 hasilini tapın.", ("1459", "1456", "1463", "1458"), 3),
+    ("3652 ədədini 44-ə böldükdə nəticə neçə olar?", ("81", "88", "83", "84"), 2),
+    ("61 ədədinin 29% hissəsi neçədir?", ("22.69", "17.69", "18.69", "15.690000000000001"), 1),
+    ("78 + 58 əməliyyatının nəticəsi neçədir?", ("136", "146", "126", "156"), 0),
+    ("99 - 95 əməliyyatının nəticəsi neçədir?", ("5", "2", "9", "4"), 3),
+    ("112 × 33 hasilini tapın.", ("3694", "3701", "3696", "3697"), 2),
+    ("7998 ədədini 129-ə böldükdə nəticə neçə olar?", ("67", "62", "63", "60"), 1),
+    ("146 ədədinin 8% hissəsi neçədir?", ("11.68", "21.68", "1.6799999999999997", "31.68"), 0),
+    ("26 + 37 əməliyyatının nəticəsi neçədir?", ("64", "61", "68", "63"), 3),
+    ("109 - 43 əməliyyatının nəticəsi neçədir?", ("64", "71", "66", "67"), 2),
+    ("60 × 12 hasilini tapın.", ("725", "720", "721", "718"), 1),
+    ("3157 ədədini 77-ə böldükdə nəticə neçə olar?", ("41", "51", "31", "61"), 0),
+    ("94 ədədinin 70% hissəsi neçədir?", ("66.8", "63.8", "70.8", "65.8"), 3),
+    ("111 + 16 əməliyyatının nəticəsi neçədir?", ("125", "132", "127", "128"), 2),
+    ("173 - 128 əməliyyatının nəticəsi neçədir?", ("50", "45", "46", "43"), 1),
+    ("145 × 74 hasilini tapın.", ("10730", "10740", "10720", "10750"), 0),
+    ("500 ədədini 25-ə böldükdə nəticə neçə olar?", ("21", "18", "25", "20"), 3),
+    ("42 ədədinin 49% hissəsi neçədir?", ("18.58", "25.58", "20.58", "21.58"), 2),
+    ("59 + 78 əməliyyatının nəticəsi neçədir?", ("142", "137", "138", "135"), 1),
+    ("100 - 76 əməliyyatının nəticəsi neçədir?", ("24", "34", "14", "44"), 0),
+    ("93 × 53 hasilini tapın.", ("4930", "4927", "4934", "4929"), 3),
+    ("9020 ədədini 110-ə böldükdə nəticə neçə olar?", ("80", "87", "82", "83"), 2),
+    ("127 ədədinin 28% hissəsi neçədir?", ("40.56", "35.56", "36.56", "33.56"), 1),
+    ("144 + 57 əməliyyatının nəticəsi neçədir?", ("201", "211", "191", "221"), 0),
+    ("27 - 24 əməliyyatının nəticəsi neçədir?", ("4", "1", "8", "3"), 3),
+    ("41 × 32 hasilini tapın.", ("1310", "1317", "1312", "1313"), 2),
+    ("3538 ədədini 58-ə böldükdə nəticə neçə olar?", ("66", "61", "62", "59"), 1),
+    ("75 ədədinin 7% hissəsi neçədir?", ("5.25", "15.25", "0", "25.25"), 0),
+    ("92 + 36 əməliyyatının nəticəsi neçədir?", ("129", "126", "133", "128"), 3),
+    ("174 - 109 əməliyyatının nəticəsi neçədir?", ("63", "70", "65", "66"), 2),
+    ("126 × 11 hasilini tapın.", ("1391", "1386", "1387", "1384"), 1),
+    ("5720 ədədini 143-ə böldükdə nəticə neçə olar?", ("40", "50", "30", "60"), 0),
+    ("23 ədədinin 69% hissəsi neçədir?", ("16.869999999999997", "13.87", "20.869999999999997", "15.87"), 3),
+    ("40 + 15 əməliyyatının nəticəsi neçədir?", ("53", "60", "55", "56"), 2),
+    ("101 - 57 əməliyyatının nəticəsi neçədir?", ("49", "44", "45", "42"), 1),
+    ("74 × 73 hasilini tapın.", ("5402", "5412", "5392", "5422"), 0),
+    ("1729 ədədini 91-ə böldükdə nəticə neçə olar?", ("20", "17", "24", "19"), 3),
+    ("108 ədədinin 48% hissəsi neçədir?", ("49.84", "56.84", "51.84", "52.84"), 2),
+    ("125 + 77 əməliyyatının nəticəsi neçədir?", ("207", "202", "203", "200"), 1),
+    ("165 - 142 əməliyyatının nəticəsi neçədir?", ("23", "33", "13", "43"), 0),
+    ("22 × 52 hasilini tapın.", ("1145", "1142", "1149", "1144"), 3),
+    ("3159 ədədini 39-ə böldükdə nəticə neçə olar?", ("79", "86", "81", "82"), 2),
+    ("56 ədədinin 27% hissəsi neçədir?", ("20.119999999999997", "15.12", "16.119999999999997", "13.12"), 1),
+    ("73 + 56 əməliyyatının nəticəsi neçədir?", ("129", "139", "119", "149"), 0),
+    ("175 - 90 əməliyyatının nəticəsi neçədir?", ("86", "83", "90", "85"), 3),
+    ("107 × 31 hasilini tapın.", ("3315", "3322", "3317", "3318"), 2),
+    ("7440 ədədini 124-ə böldükdə nəticə neçə olar?", ("65", "60", "61", "58"), 1),
+    ("141 ədədinin 6% hissəsi neçədir?", ("8.46", "18.46", "0", "28.46"), 0),
+    ("21 + 35 əməliyyatının nəticəsi neçədir?", ("57", "54", "61", "56"), 3),
+    ("102 - 38 əməliyyatının nəticəsi neçədir?", ("62", "69", "64", "65"), 2),
+    ("55 × 10 hasilini tapın.", ("555", "550", "551", "548"), 1),
+    ("2808 ədədini 72-ə böldükdə nəticə neçə olar?", ("39", "49", "29", "59"), 0),
+    ("89 ədədinin 68% hissəsi neçədir?", ("61.52", "58.52", "65.52000000000001", "60.52"), 3),
+    ("106 + 14 əməliyyatının nəticəsi neçədir?", ("118", "125", "120", "121"), 2),
+    ("166 - 123 əməliyyatının nəticəsi neçədir?", ("48", "43", "44", "41"), 1),
+    ("140 × 72 hasilini tapın.", ("10080", "10090", "10070", "10100"), 0),
+    ("360 ədədini 20-ə böldükdə nəticə neçə olar?", ("19", "16", "23", "18"), 3),
+    ("37 ədədinin 47% hissəsi neçədir?", ("15.39", "22.39", "17.39", "18.39"), 2),
+    ("54 + 76 əməliyyatının nəticəsi neçədir?", ("135", "130", "131", "128"), 1),
+    ("93 - 71 əməliyyatının nəticəsi neçədir?", ("22", "32", "12", "42"), 0),
+    ("88 × 51 hasilini tapın.", ("4489", "4486", "4493", "4488"), 3),
+    ("8400 ədədini 105-ə böldükdə nəticə neçə olar?", ("78", "85", "80", "81"), 2),
+    ("122 ədədinin 26% hissəsi neçədir?", ("36.72", "31.72", "32.72", "29.72"), 1),
+    ("139 + 55 əməliyyatının nəticəsi neçədir?", ("194", "204", "184", "214"), 0),
+    ("103 - 19 əməliyyatının nəticəsi neçədir?", ("85", "82", "89", "84"), 3),
+    ("36 × 30 hasilini tapın.", ("1078", "1085", "1080", "1081"), 2),
+    ("3127 ədədini 53-ə böldükdə nəticə neçə olar?", ("64", "59", "60", "57"), 1),
+    ("70 ədədinin 5% hissəsi neçədir?", ("3.5", "13.5", "0", "23.5"), 0),
+    ("87 + 34 əməliyyatının nəticəsi neçədir?", ("122", "119", "126", "121"), 3),
+    ("167 - 104 əməliyyatının nəticəsi neçədir?", ("61", "68", "63", "64"), 2),
+    ("121 × 9 hasilini tapın.", ("1094", "1089", "1090", "1087"), 1),
+    ("5244 ədədini 138-ə böldükdə nəticə neçə olar?", ("38", "48", "28", "58"), 0),
+    ("18 ədədinin 67% hissəsi neçədir?", ("13.06", "10.06", "17.060000000000002", "12.06"), 3),
+    ("35 + 13 əməliyyatının nəticəsi neçədir?", ("46", "53", "48", "49"), 2),
+    ("94 - 52 əməliyyatının nəticəsi neçədir?", ("47", "42", "43", "40"), 1),
+    ("69 × 71 hasilini tapın.", ("4899", "4909", "4889", "4919"), 0),
+    ("1462 ədədini 86-ə böldükdə nəticə neçə olar?", ("18", "15", "22", "17"), 3),
+    ("103 ədədinin 46% hissəsi neçədir?", ("45.38", "52.38", "47.38", "48.38"), 2),
+    ("120 + 75 əməliyyatının nəticəsi neçədir?", ("200", "195", "196", "193"), 1),
+    ("158 - 137 əməliyyatının nəticəsi neçədir?", ("21", "31", "11", "41"), 0),
+    ("17 × 50 hasilini tapın.", ("851", "848", "855", "850"), 3),
+    ("2686 ədədini 34-ə böldükdə nəticə neçə olar?", ("77", "84", "79", "80"), 2),
+    ("51 ədədinin 25% hissəsi neçədir?", ("17.75", "12.75", "13.75", "10.75"), 1),
+    ("68 + 54 əməliyyatının nəticəsi neçədir?", ("122", "132", "112", "142"), 0),
+    ("168 - 85 əməliyyatının nəticəsi neçədir?", ("84", "81", "88", "83"), 3),
+    ("102 × 29 hasilini tapın.", ("2956", "2963", "2958", "2959"), 2),
+    ("6902 ədədini 119-ə böldükdə nəticə neçə olar?", ("63", "58", "59", "56"), 1),
+    ("136 ədədinin 4% hissəsi neçədir?", ("5.44", "15.440000000000001", "0", "25.44"), 0),
+    ("16 + 33 əməliyyatının nəticəsi neçədir?", ("50", "47", "54", "49"), 3),
+    ("95 - 33 əməliyyatının nəticəsi neçədir?", ("60", "67", "62", "63"), 2),
+    ("50 × 8 hasilini tapın.", ("405", "400", "401", "398"), 1),
+    ("2479 ədədini 67-ə böldükdə nəticə neçə olar?", ("37", "47", "27", "57"), 0),
+    ("84 ədədinin 66% hissəsi neçədir?", ("56.44", "53.44", "60.44", "55.44"), 3),
+    ("101 + 12 əməliyyatının nəticəsi neçədir?", ("111", "118", "113", "114"), 2),
+    ("159 - 118 əməliyyatının nəticəsi neçədir?", ("46", "41", "42", "39"), 1),
+    ("135 × 70 hasilini tapın.", ("9450", "9460", "9440", "9470"), 0),
+    ("240 ədədini 15-ə böldükdə nəticə neçə olar?", ("17", "14", "21", "16"), 3),
+    ("32 ədədinin 45% hissəsi neçədir?", ("12.4", "19.4", "14.4", "15.4"), 2),
+    ("49 + 74 əməliyyatının nəticəsi neçədir?", ("128", "123", "124", "121"), 1),
+    ("86 - 66 əməliyyatının nəticəsi neçədir?", ("20", "30", "10", "40"), 0),
+    ("83 × 49 hasilini tapın.", ("4068", "4065", "4072", "4067"), 3),
+    ("7800 ədədini 100-ə böldükdə nəticə neçə olar?", ("76", "83", "78", "79"), 2),
+    ("117 ədədinin 24% hissəsi neçədir?", ("33.08", "28.08", "29.08", "26.08"), 1),
+    ("134 + 53 əməliyyatının nəticəsi neçədir?", ("187", "197", "177", "207"), 0),
+    ("96 - 14 əməliyyatının nəticəsi neçədir?", ("83", "80", "87", "82"), 3),
+    ("31 × 28 hasilini tapın.", ("866", "873", "868", "869"), 2),
+    ("2736 ədədini 48-ə böldükdə nəticə neçə olar?", ("62", "57", "58", "55"), 1),
+    ("65 ədədinin 3% hissəsi neçədir?", ("1.95", "11.95", "0", "21.95"), 0),
+    ("82 + 32 əməliyyatının nəticəsi neçədir?", ("115", "112", "119", "114"), 3),
+    ("160 - 99 əməliyyatının nəticəsi neçədir?", ("59", "66", "61", "62"), 2),
+    ("116 × 7 hasilini tapın.", ("817", "812", "813", "810"), 1),
+    ("4788 ədədini 133-ə böldükdə nəticə neçə olar?", ("36", "46", "26", "56"), 0),
+    ("13 ədədinin 65% hissəsi neçədir?", ("9.45", "6.449999999999999", "13.45", "8.45"), 3),
+    ("30 + 11 əməliyyatının nəticəsi neçədir?", ("39", "46", "41", "42"), 2),
+    ("87 - 47 əməliyyatının nəticəsi neçədir?", ("45", "40", "41", "38"), 1),
+    ("64 × 69 hasilini tapın.", ("4416", "4426", "4406", "4436"), 0),
+    ("1215 ədədini 81-ə böldükdə nəticə neçə olar?", ("16", "13", "20", "15"), 3),
+    ("98 ədədinin 44% hissəsi neçədir?", ("41.12", "48.12", "43.12", "44.12"), 2),
+    ("115 + 73 əməliyyatının nəticəsi neçədir?", ("193", "188", "189", "186"), 1),
+    ("151 - 132 əməliyyatının nəticəsi neçədir?", ("19", "29", "9", "39"), 0),
+    ("12 × 48 hasilini tapın.", ("577", "574", "581", "576"), 3),
+    ("2233 ədədini 29-ə böldükdə nəticə neçə olar?", ("75", "82", "77", "78"), 2),
+    ("46 ədədinin 23% hissəsi neçədir?", ("15.58", "10.58", "11.58", "8.58"), 1),
+    ("63 + 52 əməliyyatının nəticəsi neçədir?", ("115", "125", "105", "135"), 0),
+    ("161 - 80 əməliyyatının nəticəsi neçədir?", ("82", "79", "86", "81"), 3),
+    ("97 × 27 hasilini tapın.", ("2617", "2624", "2619", "2620"), 2),
+    ("6384 ədədini 114-ə böldükdə nəticə neçə olar?", ("61", "56", "57", "54"), 1),
+    ("131 ədədinin 85% hissəsi neçədir?", ("111.35", "121.35", "101.35", "131.35"), 0),
+    ("11 + 31 əməliyyatının nəticəsi neçədir?", ("43", "40", "47", "42"), 3),
+    ("88 - 28 əməliyyatının nəticəsi neçədir?", ("58", "65", "60", "61"), 2),
+    ("45 × 6 hasilini tapın.", ("275", "270", "271", "268"), 1),
+    ("2170 ədədini 62-ə böldükdə nəticə neçə olar?", ("35", "45", "25", "55"), 0),
+    ("79 ədədinin 64% hissəsi neçədir?", ("51.56", "48.56", "55.56", "50.56"), 3),
+    ("96 + 10 əməliyyatının nəticəsi neçədir?", ("104", "111", "106", "107"), 2),
+    ("152 - 113 əməliyyatının nəticəsi neçədir?", ("44", "39", "40", "37"), 1),
+    ("130 × 68 hasilini tapın.", ("8840", "8850", "8830", "8860"), 0),
+    ("2058 ədədini 147-ə böldükdə nəticə neçə olar?", ("15", "12", "19", "14"), 3),
+    ("27 ədədinin 43% hissəsi neçədir?", ("9.61", "16.61", "11.61", "12.61"), 2),
+    ("44 + 72 əməliyyatının nəticəsi neçədir?", ("121", "116", "117", "114"), 1),
+    ("79 - 61 əməliyyatının nəticəsi neçədir?", ("18", "28", "8", "38"), 0),
+    ("78 × 47 hasilini tapın.", ("3667", "3664", "3671", "3666"), 3),
+    ("7220 ədədini 95-ə böldükdə nəticə neçə olar?", ("74", "81", "76", "77"), 2),
+    ("112 ədədinin 22% hissəsi neçədir?", ("29.64", "24.64", "25.64", "22.64"), 1),
+    ("129 + 51 əməliyyatının nəticəsi neçədir?", ("180", "190", "170", "200"), 0),
+    ("226 - 146 əməliyyatının nəticəsi neçədir?", ("81", "78", "85", "80"), 3),
+    ("26 × 26 hasilini tapın.", ("674", "681", "676", "677"), 2),
+    ("2365 ədədini 43-ə böldükdə nəticə neçə olar?", ("60", "55", "56", "53"), 1),
+    ("60 ədədinin 84% hissəsi neçədir?", ("50.4", "60.4", "40.4", "70.4"), 0),
+    ("77 + 30 əməliyyatının nəticəsi neçədir?", ("108", "105", "112", "107"), 3),
+    ("153 - 94 əməliyyatının nəticəsi neçədir?", ("57", "64", "59", "60"), 2),
+    ("111 × 5 hasilini tapın.", ("560", "555", "556", "553"), 1),
+    ("4352 ədədini 128-ə böldükdə nəticə neçə olar?", ("34", "44", "24", "54"), 0),
+    ("145 ədədinin 63% hissəsi neçədir?", ("92.35", "89.35", "96.35", "91.35"), 3),
+    ("25 + 9 əməliyyatının nəticəsi neçədir?", ("32", "39", "34", "35"), 2),
+    ("80 - 42 əməliyyatının nəticəsi neçədir?", ("43", "38", "39", "36"), 1),
+    ("59 × 67 hasilini tapın.", ("3953", "3963", "3943", "3973"), 0),
+    ("988 ədədini 76-ə böldükdə nəticə neçə olar?", ("14", "11", "18", "13"), 3),
+    ("93 ədədinin 42% hissəsi neçədir?", ("37.06", "44.06", "39.06", "40.06"), 2),
+    ("110 + 71 əməliyyatının nəticəsi neçədir?", ("186", "181", "182", "179"), 1),
+    ("144 - 127 əməliyyatının nəticəsi neçədir?", ("17", "27", "7", "37"), 0),
+    ("144 × 46 hasilini tapın.", ("6625", "6622", "6629", "6624"), 3),
+    ("1800 ədədini 24-ə böldükdə nəticə neçə olar?", ("73", "80", "75", "76"), 2),
+    ("41 ədədinin 21% hissəsi neçədir?", ("13.61", "8.61", "9.61", "6.609999999999999"), 1),
+    ("58 + 50 əməliyyatının nəticəsi neçədir?", ("108", "118", "98", "128"), 0),
+    ("154 - 75 əməliyyatının nəticəsi neçədir?", ("80", "77", "84", "79"), 3),
+    ("92 × 25 hasilini tapın.", ("2298", "2305", "2300", "2301"), 2),
+    ("5886 ədədini 109-ə böldükdə nəticə neçə olar?", ("59", "54", "55", "52"), 1),
+    ("126 ədədinin 83% hissəsi neçədir?", ("104.58", "114.58", "94.58", "124.58"), 0),
+    ("143 + 29 əməliyyatının nəticəsi neçədir?", ("173", "170", "177", "172"), 3),
+    ("81 - 23 əməliyyatının nəticəsi neçədir?", ("56", "63", "58", "59"), 2),
+    ("40 × 4 hasilini tapın.", ("165", "160", "161", "158"), 1),
+    ("1881 ədədini 57-ə böldükdə nəticə neçə olar?", ("33", "43", "23", "53"), 0),
+    ("74 ədədinin 62% hissəsi neçədir?", ("46.88", "43.88", "50.88", "45.88"), 3),
+    ("91 + 8 əməliyyatının nəticəsi neçədir?", ("97", "104", "99", "100"), 2),
+    ("145 - 108 əməliyyatının nəticəsi neçədir?", ("42", "37", "38", "35"), 1),
+    ("125 × 66 hasilini tapın.", ("8250", "8260", "8240", "8270"), 0),
+    ("1704 ədədini 142-ə böldükdə nəticə neçə olar?", ("13", "10", "17", "12"), 3),
+    ("22 ədədinin 41% hissəsi neçədir?", ("7.02", "14.02", "9.02", "10.02"), 2),
+    ("39 + 70 əməliyyatının nəticəsi neçədir?", ("114", "109", "110", "107"), 1),
+    ("72 - 56 əməliyyatının nəticəsi neçədir?", ("16", "26", "6", "36"), 0),
+    ("73 × 45 hasilini tapın.", ("3286", "3283", "3290", "3285"), 3),
+    ("6660 ədədini 90-ə böldükdə nəticə neçə olar?", ("72", "79", "74", "75"), 2),
+    ("107 ədədinin 20% hissəsi neçədir?", ("26.4", "21.4", "22.4", "19.4"), 1),
+    ("124 + 49 əməliyyatının nəticəsi neçədir?", ("173", "183", "163", "193"), 0),
+    ("219 - 141 əməliyyatının nəticəsi neçədir?", ("79", "76", "83", "78"), 3),
+    ("21 × 24 hasilini tapın.", ("502", "509", "504", "505"), 2),
+    ("2014 ədədini 38-ə böldükdə nəticə neçə olar?", ("58", "53", "54", "51"), 1),
+    ("55 ədədinin 82% hissəsi neçədir?", ("45.1", "55.1", "35.1", "65.1"), 0),
+    ("72 + 28 əməliyyatının nəticəsi neçədir?", ("101", "98", "105", "100"), 3),
+    ("146 - 89 əməliyyatının nəticəsi neçədir?", ("55", "62", "57", "58"), 2),
+    ("106 × 3 hasilini tapın.", ("323", "318", "319", "316"), 1),
+    ("3936 ədədini 123-ə böldükdə nəticə neçə olar?", ("32", "42", "22", "52"), 0),
+    ("140 ədədinin 61% hissəsi neçədir?", ("86.4", "83.4", "90.4", "85.4"), 3),
+    ("20 + 7 əməliyyatının nəticəsi neçədir?", ("25", "32", "27", "28"), 2),
+    ("73 - 37 əməliyyatının nəticəsi neçədir?", ("41", "36", "37", "34"), 1),
+    ("54 × 65 hasilini tapın.", ("3510", "3520", "3500", "3530"), 0),
+    ("781 ədədini 71-ə böldükdə nəticə neçə olar?", ("12", "9", "16", "11"), 3),
+    ("88 ədədinin 40% hissəsi neçədir?", ("33.2", "40.2", "35.2", "36.2"), 2),
+    ("105 + 69 əməliyyatının nəticəsi neçədir?", ("179", "174", "175", "172"), 1),
+    ("137 - 122 əməliyyatının nəticəsi neçədir?", ("15", "25", "5", "35"), 0),
+    ("139 × 44 hasilini tapın.", ("6117", "6114", "6121", "6116"), 3),
+    ("1387 ədədini 19-ə böldükdə nəticə neçə olar?", ("71", "78", "73", "74"), 2),
+    ("36 ədədinin 19% hissəsi neçədir?", ("11.84", "6.84", "7.84", "4.84"), 1),
+    ("53 + 48 əməliyyatının nəticəsi neçədir?", ("101", "111", "91", "121"), 0),
+    ("147 - 70 əməliyyatının nəticəsi neçədir?", ("78", "75", "82", "77"), 3),
+    ("87 × 23 hasilini tapın.", ("1999", "2006", "2001", "2002"), 2),
+    ("5408 ədədini 104-ə böldükdə nəticə neçə olar?", ("57", "52", "53", "50"), 1),
+    ("121 ədədinin 81% hissəsi neçədir?", ("98.01", "108.01", "88.01", "118.01"), 0),
+    ("138 + 27 əməliyyatının nəticəsi neçədir?", ("166", "163", "170", "165"), 3),
+    ("74 - 18 əməliyyatının nəticəsi neçədir?", ("54", "61", "56", "57"), 2),
+    ("35 × 85 hasilini tapın.", ("2980", "2975", "2976", "2973"), 1),
+    ("1612 ədədini 52-ə böldükdə nəticə neçə olar?", ("31", "41", "21", "51"), 0),
+    ("69 ədədinin 60% hissəsi neçədir?", ("42.4", "39.4", "46.4", "41.4"), 3),
+    ("86 + 6 əməliyyatının nəticəsi neçədir?", ("90", "97", "92", "93"), 2),
+    ("138 - 103 əməliyyatının nəticəsi neçədir?", ("40", "35", "36", "33"), 1),
+    ("120 × 64 hasilini tapın.", ("7680", "7690", "7670", "7700"), 0),
+    ("1370 ədədini 137-ə böldükdə nəticə neçə olar?", ("11", "8", "15", "10"), 3),
+    ("17 ədədinin 39% hissəsi neçədir?", ("4.63", "11.629999999999999", "6.63", "7.63"), 2),
+    ("34 + 68 əməliyyatının nəticəsi neçədir?", ("107", "102", "103", "100"), 1),
+    ("65 - 51 əməliyyatının nəticəsi neçədir?", ("14", "24", "4", "34"), 0),
+    ("68 × 43 hasilini tapın.", ("2925", "2922", "2929", "2924"), 3),
+    ("6120 ədədini 85-ə böldükdə nəticə neçə olar?", ("70", "77", "72", "73"), 2),
+    ("102 ədədinin 18% hissəsi neçədir?", ("23.36", "18.36", "19.36", "16.36"), 1),
+    ("119 + 47 əməliyyatının nəticəsi neçədir?", ("166", "176", "156", "186"), 0),
+    ("212 - 136 əməliyyatının nəticəsi neçədir?", ("77", "74", "81", "76"), 3),
+    ("16 × 22 hasilini tapın.", ("350", "357", "352", "353"), 2),
+    ("1683 ədədini 33-ə böldükdə nəticə neçə olar?", ("56", "51", "52", "49"), 1),
+    ("50 ədədinin 80% hissəsi neçədir?", ("40", "50", "30", "60"), 0),
+    ("67 + 26 əməliyyatının nəticəsi neçədir?", ("94", "91", "98", "93"), 3),
+    ("139 - 84 əməliyyatının nəticəsi neçədir?", ("53", "60", "55", "56"), 2),
+    ("101 × 84 hasilini tapın.", ("8489", "8484", "8485", "8482"), 1),
+    ("3540 ədədini 118-ə böldükdə nəticə neçə olar?", ("30", "40", "20", "50"), 0),
+    ("135 ədədinin 59% hissəsi neçədir?", ("80.65", "77.65", "84.65", "79.65"), 3),
+    ("15 + 5 əməliyyatının nəticəsi neçədir?", ("18", "25", "20", "21"), 2),
+    ("66 - 32 əməliyyatının nəticəsi neçədir?", ("39", "34", "35", "32"), 1),
+    ("49 × 63 hasilini tapın.", ("3087", "3097", "3077", "3107"), 0),
+    ("594 ədədini 66-ə böldükdə nəticə neçə olar?", ("10", "7", "14", "9"), 3),
+    ("83 ədədinin 38% hissəsi neçədir?", ("29.54", "36.54", "31.54", "32.54"), 2),
+    ("100 + 67 əməliyyatının nəticəsi neçədir?", ("172", "167", "168", "165"), 1),
+    ("130 - 117 əməliyyatının nəticəsi neçədir?", ("13", "23", "3", "33"), 0),
+    ("134 × 42 hasilini tapın.", ("5629", "5626", "5633", "5628"), 3),
+    ("994 ədədini 14-ə böldükdə nəticə neçə olar?", ("69", "76", "71", "72"), 2),
+    ("31 ədədinin 17% hissəsi neçədir?", ("10.27", "5.27", "6.27", "3.2699999999999996"), 1),
+    ("48 + 46 əməliyyatının nəticəsi neçədir?", ("94", "104", "84", "114"), 0),
+    ("140 - 65 əməliyyatının nəticəsi neçədir?", ("76", "73", "80", "75"), 3),
+    ("82 × 21 hasilini tapın.", ("1720", "1727", "1722", "1723"), 2),
+    ("4950 ədədini 99-ə böldükdə nəticə neçə olar?", ("55", "50", "51", "48"), 1),
+    ("116 ədədinin 79% hissəsi neçədir?", ("91.64", "101.64", "81.64", "111.64"), 0),
+    ("133 + 25 əməliyyatının nəticəsi neçədir?", ("159", "156", "163", "158"), 3),
+    ("67 - 13 əməliyyatının nəticəsi neçədir?", ("52", "59", "54", "55"), 2),
+    ("30 × 83 hasilini tapın.", ("2495", "2490", "2491", "2488"), 1),
+    ("1363 ədədini 47-ə böldükdə nəticə neçə olar?", ("29", "39", "19", "49"), 0),
+    ("64 ədədinin 58% hissəsi neçədir?", ("38.12", "35.12", "42.12", "37.12"), 3),
+    ("81 + 4 əməliyyatının nəticəsi neçədir?", ("83", "90", "85", "86"), 2),
+    ("131 - 98 əməliyyatının nəticəsi neçədir?", ("38", "33", "34", "31"), 1),
+    ("115 × 62 hasilini tapın.", ("7130", "7140", "7120", "7150"), 0),
+    ("1056 ədədini 132-ə böldükdə nəticə neçə olar?", ("9", "6", "13", "8"), 3),
+    ("12 ədədinin 37% hissəsi neçədir?", ("2.4400000000000004", "9.440000000000001", "4.44", "5.44"), 2),
+    ("29 + 66 əməliyyatının nəticəsi neçədir?", ("100", "95", "96", "93"), 1),
+    ("58 - 46 əməliyyatının nəticəsi neçədir?", ("12", "22", "2", "32"), 0),
+    ("63 × 41 hasilini tapın.", ("2584", "2581", "2588", "2583"), 3),
+    ("5600 ədədini 80-ə böldükdə nəticə neçə olar?", ("68", "75", "70", "71"), 2),
+    ("97 ədədinin 16% hissəsi neçədir?", ("20.52", "15.52", "16.52", "13.52"), 1),
+    ("114 + 45 əməliyyatının nəticəsi neçədir?", ("159", "169", "149", "179"), 0),
+    ("205 - 131 əməliyyatının nəticəsi neçədir?", ("75", "72", "79", "74"), 3),
+    ("11 × 20 hasilini tapın.", ("218", "225", "220", "221"), 2),
+    ("1372 ədədini 28-ə böldükdə nəticə neçə olar?", ("54", "49", "50", "47"), 1),
+    ("45 ədədinin 78% hissəsi neçədir?", ("35.1", "45.1", "25.1", "55.1"), 0),
+    ("62 + 24 əməliyyatının nəticəsi neçədir?", ("87", "84", "91", "86"), 3),
+    ("132 - 79 əməliyyatının nəticəsi neçədir?", ("51", "58", "53", "54"), 2),
+    ("96 × 82 hasilini tapın.", ("7877", "7872", "7873", "7870"), 1),
+    ("3164 ədədini 113-ə böldükdə nəticə neçə olar?", ("28", "38", "18", "48"), 0),
+    ("130 ədədinin 57% hissəsi neçədir?", ("75.1", "72.1", "79.1", "74.1"), 3),
+    ("147 + 3 əməliyyatının nəticəsi neçədir?", ("148", "155", "150", "151"), 2),
+    ("59 - 27 əməliyyatının nəticəsi neçədir?", ("37", "32", "33", "30"), 1),
+    ("44 × 61 hasilini tapın.", ("2684", "2694", "2674", "2704"), 0),
+    ("427 ədədini 61-ə böldükdə nəticə neçə olar?", ("8", "5", "12", "7"), 3),
+    ("78 ədədinin 36% hissəsi neçədir?", ("26.08", "33.08", "28.08", "29.08"), 2),
+    ("95 + 65 əməliyyatının nəticəsi neçədir?", ("165", "160", "161", "158"), 1),
+    ("123 - 112 əməliyyatının nəticəsi neçədir?", ("11", "21", "1", "31"), 0),
+    ("129 × 40 hasilini tapın.", ("5161", "5158", "5165", "5160"), 3),
+    ("10074 ədədini 146-ə böldükdə nəticə neçə olar?", ("67", "74", "69", "70"), 2),
+    ("26 ədədinin 15% hissəsi neçədir?", ("8.9", "3.9", "4.9", "1.9"), 1),
+    ("43 + 44 əməliyyatının nəticəsi neçədir?", ("87", "97", "77", "107"), 0),
+    ("133 - 60 əməliyyatının nəticəsi neçədir?", ("74", "71", "78", "73"), 3),
+    ("77 × 19 hasilini tapın.", ("1461", "1468", "1463", "1464"), 2),
+    ("4512 ədədini 94-ə böldükdə nəticə neçə olar?", ("53", "48", "49", "46"), 1),
+    ("111 ədədinin 77% hissəsi neçədir?", ("85.47", "95.47", "75.47", "105.47"), 0),
+    ("128 + 23 əməliyyatının nəticəsi neçədir?", ("152", "149", "156", "151"), 3),
+    ("197 - 145 əməliyyatının nəticəsi neçədir?", ("50", "57", "52", "53"), 2),
+    ("25 × 81 hasilini tapın.", ("2030", "2025", "2026", "2023"), 1),
+    ("1134 ədədini 42-ə böldükdə nəticə neçə olar?", ("27", "37", "17", "47"), 0),
+    ("59 ədədinin 56% hissəsi neçədir?", ("34.04", "31.04", "38.04", "33.04"), 3),
+    ("76 + 85 əməliyyatının nəticəsi neçədir?", ("159", "166", "161", "162"), 2),
+    ("124 - 93 əməliyyatının nəticəsi neçədir?", ("36", "31", "32", "29"), 1),
+    ("110 × 60 hasilini tapın.", ("6600", "6610", "6590", "6620"), 0),
+    ("762 ədədini 127-ə böldükdə nəticə neçə olar?", ("7", "4", "11", "6"), 3),
+    ("144 ədədinin 35% hissəsi neçədir?", ("48.4", "55.4", "50.4", "51.4"), 2),
+    ("24 + 64 əməliyyatının nəticəsi neçədir?", ("93", "88", "89", "86"), 1),
+    ("51 - 41 əməliyyatının nəticəsi neçədir?", ("10", "20", "0", "30"), 0),
+    ("58 × 39 hasilini tapın.", ("2263", "2260", "2267", "2262"), 3),
+    ("5100 ədədini 75-ə böldükdə nəticə neçə olar?", ("66", "73", "68", "69"), 2),
+    ("92 ədədinin 14% hissəsi neçədir?", ("17.880000000000003", "12.88", "13.88", "10.88"), 1),
+    ("109 + 43 əməliyyatının nəticəsi neçədir?", ("152", "162", "142", "172"), 0),
+    ("198 - 126 əməliyyatının nəticəsi neçədir?", ("73", "70", "77", "72"), 3),
+    ("143 × 18 hasilini tapın.", ("2572", "2579", "2574", "2575"), 2),
+    ("1081 ədədini 23-ə böldükdə nəticə neçə olar?", ("52", "47", "48", "45"), 1),
+    ("40 ədədinin 76% hissəsi neçədir?", ("30.4", "40.4", "20.4", "50.4"), 0),
+    ("57 + 22 əməliyyatının nəticəsi neçədir?", ("80", "77", "84", "79"), 3),
+    ("125 - 74 əməliyyatının nəticəsi neçədir?", ("49", "56", "51", "52"), 2),
+    ("91 × 80 hasilini tapın.", ("7285", "7280", "7281", "7278"), 1),
+    ("2808 ədədini 108-ə böldükdə nəticə neçə olar?", ("26", "36", "16", "46"), 0),
+    ("125 ədədinin 55% hissəsi neçədir?", ("69.75", "66.75", "73.75", "68.75"), 3),
+    ("142 + 84 əməliyyatının nəticəsi neçədir?", ("224", "231", "226", "227"), 2),
+    ("52 - 22 əməliyyatının nəticəsi neçədir?", ("35", "30", "31", "28"), 1),
+    ("39 × 59 hasilini tapın.", ("2301", "2311", "2291", "2321"), 0),
+    ("280 ədədini 56-ə böldükdə nəticə neçə olar?", ("6", "3", "10", "5"), 3),
+    ("73 ədədinin 34% hissəsi neçədir?", ("22.82", "29.82", "24.82", "25.82"), 2),
+    ("90 + 63 əməliyyatının nəticəsi neçədir?", ("158", "153", "154", "151"), 1),
+    ("116 - 107 əməliyyatının nəticəsi neçədir?", ("9", "19", "0", "29"), 0),
+    ("124 × 38 hasilini tapın.", ("4713", "4710", "4717", "4712"), 3),
+    ("9447 ədədini 141-ə böldükdə nəticə neçə olar?", ("65", "72", "67", "68"), 2),
+    ("21 ədədinin 13% hissəsi neçədir?", ("7.73", "2.73", "3.73", "0.73"), 1),
+    ("38 + 42 əməliyyatının nəticəsi neçədir?", ("80", "90", "70", "100"), 0),
+    ("126 - 55 əməliyyatının nəticəsi neçədir?", ("72", "69", "76", "71"), 3),
+    ("72 × 17 hasilini tapın.", ("1222", "1229", "1224", "1225"), 2),
+    ("4094 ədədini 89-ə böldükdə nəticə neçə olar?", ("51", "46", "47", "44"), 1),
+    ("106 ədədinin 75% hissəsi neçədir?", ("79.5", "89.5", "69.5", "99.5"), 0),
+    ("123 + 21 əməliyyatının nəticəsi neçədir?", ("145", "142", "149", "144"), 3),
+    ("190 - 140 əməliyyatının nəticəsi neçədir?", ("48", "55", "50", "51"), 2),
+    ("20 × 79 hasilini tapın.", ("1585", "1580", "1581", "1578"), 1),
+    ("925 ədədini 37-ə böldükdə nəticə neçə olar?", ("25", "35", "15", "45"), 0),
+    ("54 ədədinin 54% hissəsi neçədir?", ("30.16", "27.16", "34.16", "29.16"), 3),
+    ("71 + 83 əməliyyatının nəticəsi neçədir?", ("152", "159", "154", "155"), 2),
+    ("117 - 88 əməliyyatının nəticəsi neçədir?", ("34", "29", "30", "27"), 1),
+    ("105 × 58 hasilini tapın.", ("6090", "6100", "6080", "6110"), 0),
+    ("488 ədədini 122-ə böldükdə nəticə neçə olar?", ("5", "2", "9", "4"), 3),
+    ("139 ədədinin 33% hissəsi neçədir?", ("43.87", "50.87", "45.87", "46.87"), 2),
+    ("19 + 62 əməliyyatının nəticəsi neçədir?", ("86", "81", "82", "79"), 1),
+    ("44 - 36 əməliyyatının nəticəsi neçədir?", ("8", "18", "0", "28"), 0),
+    ("53 × 37 hasilini tapın.", ("1962", "1959", "1966", "1961"), 3),
+    ("4620 ədədini 70-ə böldükdə nəticə neçə olar?", ("64", "71", "66", "67"), 2),
+    ("87 ədədinin 12% hissəsi neçədir?", ("15.44", "10.44", "11.44", "8.44"), 1),
+    ("104 + 41 əməliyyatının nəticəsi neçədir?", ("145", "155", "135", "165"), 0),
+    ("191 - 121 əməliyyatının nəticəsi neçədir?", ("71", "68", "75", "70"), 3),
+    ("138 × 16 hasilini tapın.", ("2206", "2213", "2208", "2209"), 2),
+    ("810 ədədini 18-ə böldükdə nəticə neçə olar?", ("50", "45", "46", "43"), 1),
+    ("35 ədədinin 74% hissəsi neçədir?", ("25.9", "35.9", "15.899999999999999", "45.9"), 0),
+    ("52 + 20 əməliyyatının nəticəsi neçədir?", ("73", "70", "77", "72"), 3),
+    ("118 - 69 əməliyyatının nəticəsi neçədir?", ("47", "54", "49", "50"), 2),
+    ("86 × 78 hasilini tapın.", ("6713", "6708", "6709", "6706"), 1),
+    ("2472 ədədini 103-ə böldükdə nəticə neçə olar?", ("24", "34", "14", "44"), 0),
+    ("120 ədədinin 53% hissəsi neçədir?", ("64.6", "61.6", "68.6", "63.6"), 3),
+    ("137 + 82 əməliyyatının nəticəsi neçədir?", ("217", "224", "219", "220"), 2),
+    ("45 - 17 əməliyyatının nəticəsi neçədir?", ("33", "28", "29", "26"), 1),
+    ("34 × 57 hasilini tapın.", ("1938", "1948", "1928", "1958"), 0),
+    ("153 ədədini 51-ə böldükdə nəticə neçə olar?", ("4", "1", "8", "3"), 3),
+    ("68 ədədinin 32% hissəsi neçədir?", ("19.76", "26.76", "21.76", "22.76"), 2),
+    ("85 + 61 əməliyyatının nəticəsi neçədir?", ("151", "146", "147", "144"), 1),
+    ("109 - 102 əməliyyatının nəticəsi neçədir?", ("7", "17", "0", "27"), 0),
+    ("119 × 36 hasilini tapın.", ("4285", "4282", "4289", "4284"), 3),
+    ("8840 ədədini 136-ə böldükdə nəticə neçə olar?", ("63", "70", "65", "66"), 2),
+    ("16 ədədinin 11% hissəsi neçədir?", ("6.76", "1.76", "2.76", "-0.24"), 1),
+    ("33 + 40 əməliyyatının nəticəsi neçədir?", ("73", "83", "63", "93"), 0),
+    ("119 - 50 əməliyyatının nəticəsi neçədir?", ("70", "67", "74", "69"), 3),
+    ("67 × 15 hasilini tapın.", ("1003", "1010", "1005", "1006"), 2),
+    ("3696 ədədini 84-ə böldükdə nəticə neçə olar?", ("49", "44", "45", "42"), 1),
+    ("101 ədədinin 73% hissəsi neçədir?", ("73.73", "83.73", "63.730000000000004", "93.73"), 0),
+    ("118 + 19 əməliyyatının nəticəsi neçədir?", ("138", "135", "142", "137"), 3),
+    ("183 - 135 əməliyyatının nəticəsi neçədir?", ("46", "53", "48", "49"), 2),
+    ("15 × 77 hasilini tapın.", ("1160", "1155", "1156", "1153"), 1),
+    ("736 ədədini 32-ə böldükdə nəticə neçə olar?", ("23", "33", "13", "43"), 0),
+    ("49 ədədinin 52% hissəsi neçədir?", ("26.48", "23.48", "30.48", "25.48"), 3),
+    ("66 + 81 əməliyyatının nəticəsi neçədir?", ("145", "152", "147", "148"), 2),
+    ("110 - 83 əməliyyatının nəticəsi neçədir?", ("32", "27", "28", "25"), 1),
+    ("100 × 56 hasilini tapın.", ("5600", "5610", "5590", "5620"), 0),
+    ("9945 ədədini 117-ə böldükdə nəticə neçə olar?", ("86", "83", "90", "85"), 3),
+    ("134 ədədinin 31% hissəsi neçədir?", ("39.54", "46.54", "41.54", "42.54"), 2),
+    ("14 + 60 əməliyyatının nəticəsi neçədir?", ("79", "74", "75", "72"), 1),
+    ("37 - 31 əməliyyatının nəticəsi neçədir?", ("6", "16", "0", "26"), 0),
+    ("48 × 35 hasilini tapın.", ("1681", "1678", "1685", "1680"), 3),
+    ("4160 ədədini 65-ə böldükdə nəticə neçə olar?", ("62", "69", "64", "65"), 2),
+    ("82 ədədinin 10% hissəsi neçədir?", ("13.2", "8.2", "9.2", "6.199999999999999"), 1),
+    ("99 + 39 əməliyyatının nəticəsi neçədir?", ("138", "148", "128", "158"), 0),
+    ("184 - 116 əməliyyatının nəticəsi neçədir?", ("69", "66", "73", "68"), 3),
+    ("133 × 14 hasilini tapın.", ("1860", "1867", "1862", "1863"), 2),
+    ("559 ədədini 13-ə böldükdə nəticə neçə olar?", ("48", "43", "44", "41"), 1),
+    ("30 ədədinin 72% hissəsi neçədir?", ("21.6", "31.6", "11.600000000000001", "41.6"), 0),
+    ("47 + 18 əməliyyatının nəticəsi neçədir?", ("66", "63", "70", "65"), 3),
+    ("111 - 64 əməliyyatının nəticəsi neçədir?", ("45", "52", "47", "48"), 2),
+    ("81 × 76 hasilini tapın.", ("6161", "6156", "6157", "6154"), 1),
+    ("2156 ədədini 98-ə böldükdə nəticə neçə olar?", ("22", "32", "12", "42"), 0),
+    ("115 ədədinin 51% hissəsi neçədir?", ("59.65", "56.65", "63.65", "58.65"), 3),
+    ("132 + 80 əməliyyatının nəticəsi neçədir?", ("210", "217", "212", "213"), 2),
+    ("38 - 12 əməliyyatının nəticəsi neçədir?", ("31", "26", "27", "24"), 1),
+    ("29 × 55 hasilini tapın.", ("1595", "1605", "1585", "1615"), 0),
+    ("3864 ədədini 46-ə böldükdə nəticə neçə olar?", ("85", "82", "89", "84"), 3),
+    ("63 ədədinin 30% hissəsi neçədir?", ("16.9", "23.9", "18.9", "19.9"), 2),
+    ("80 + 59 əməliyyatının nəticəsi neçədir?", ("144", "139", "140", "137"), 1),
+    ("102 - 97 əməliyyatının nəticəsi neçədir?", ("5", "15", "0", "25"), 0),
+    ("114 × 34 hasilini tapın.", ("3877", "3874", "3881", "3876"), 3),
+    ("8253 ədədini 131-ə böldükdə nəticə neçə olar?", ("61", "68", "63", "64"), 2),
+    ("11 ədədinin 9% hissəsi neçədir?", ("5.99", "0.99", "1.99", "-1.01"), 1),
+    ("28 + 38 əməliyyatının nəticəsi neçədir?", ("66", "76", "56", "86"), 0),
+    ("112 - 45 əməliyyatının nəticəsi neçədir?", ("68", "65", "72", "67"), 3),
+    ("62 × 13 hasilini tapın.", ("804", "811", "806", "807"), 2),
+    ("3318 ədədini 79-ə böldükdə nəticə neçə olar?", ("47", "42", "43", "40"), 1),
+    ("96 ədədinin 71% hissəsi neçədir?", ("68.16", "78.16", "58.16", "88.16"), 0),
+    ("113 + 17 əməliyyatının nəticəsi neçədir?", ("131", "128", "135", "130"), 3),
+    ("176 - 130 əməliyyatının nəticəsi neçədir?", ("44", "51", "46", "47"), 2),
+    ("147 × 75 hasilini tapın.", ("11030", "11025", "11026", "11023"), 1),
+    ("567 ədədini 27-ə böldükdə nəticə neçə olar?", ("21", "31", "11", "41"), 0),
+    ("44 ədədinin 50% hissəsi neçədir?", ("23", "20", "27", "22"), 3),
+    ("61 + 79 əməliyyatının nəticəsi neçədir?", ("138", "145", "140", "141"), 2),
+    ("103 - 78 əməliyyatının nəticəsi neçədir?", ("30", "25", "26", "23"), 1),
+    ("95 × 54 hasilini tapın.", ("5130", "5140", "5120", "5150"), 0),
+    ("9296 ədədini 112-ə böldükdə nəticə neçə olar?", ("84", "81", "88", "83"), 3),
+    ("129 ədədinin 29% hissəsi neçədir?", ("35.41", "42.41", "37.41", "38.41"), 2),
+    ("146 + 58 əməliyyatının nəticəsi neçədir?", ("209", "204", "205", "202"), 1),
+    ("30 - 26 əməliyyatının nəticəsi neçədir?", ("4", "14", "0", "24"), 0),
+    ("43 × 33 hasilini tapın.", ("1420", "1417", "1424", "1419"), 3),
+    ("3720 ədədini 60-ə böldükdə nəticə neçə olar?", ("60", "67", "62", "63"), 2),
+    ("77 ədədinin 8% hissəsi neçədir?", ("11.16", "6.16", "7.16", "4.16"), 1),
+    ("94 + 37 əməliyyatının nəticəsi neçədir?", ("131", "141", "121", "151"), 0),
+    ("177 - 111 əməliyyatının nəticəsi neçədir?", ("67", "64", "71", "66"), 3),
+    ("128 × 12 hasilini tapın.", ("1534", "1541", "1536", "1537"), 2),
+    ("5945 ədədini 145-ə böldükdə nəticə neçə olar?", ("46", "41", "42", "39"), 1),
+    ("25 ədədinin 70% hissəsi neçədir?", ("17.5", "27.5", "7.5", "37.5"), 0),
+    ("42 + 16 əməliyyatının nəticəsi neçədir?", ("59", "56", "63", "58"), 3),
+    ("104 - 59 əməliyyatının nəticəsi neçədir?", ("43", "50", "45", "46"), 2),
+    ("76 × 74 hasilini tapın.", ("5629", "5624", "5625", "5622"), 1),
+    ("1860 ədədini 93-ə böldükdə nəticə neçə olar?", ("20", "30", "10", "40"), 0),
+    ("110 ədədinin 49% hissəsi neçədir?", ("54.9", "51.9", "58.9", "53.9"), 3),
+    ("127 + 78 əməliyyatının nəticəsi neçədir?", ("203", "210", "205", "206"), 2),
+    ("168 - 144 əməliyyatının nəticəsi neçədir?", ("29", "24", "25", "22"), 1),
+    ("24 × 53 hasilini tapın.", ("1272", "1282", "1262", "1292"), 0),
+    ("3362 ədədini 41-ə böldükdə nəticə neçə olar?", ("83", "80", "87", "82"), 3),
+    ("58 ədədinin 28% hissəsi neçədir?", ("14.239999999999998", "21.24", "16.24", "17.24"), 2),
+    ("75 + 57 əməliyyatının nəticəsi neçədir?", ("137", "132", "133", "130"), 1),
+    ("95 - 92 əməliyyatının nəticəsi neçədir?", ("3", "13", "0", "23"), 0),
+    ("109 × 32 hasilini tapın.", ("3489", "3486", "3493", "3488"), 3),
+    ("7686 ədədini 126-ə böldükdə nəticə neçə olar?", ("59", "66", "61", "62"), 2),
+    ("143 ədədinin 7% hissəsi neçədir?", ("15.01", "10.01", "11.01", "8.01"), 1),
+    ("23 + 36 əməliyyatının nəticəsi neçədir?", ("59", "69", "49", "79"), 0),
+)
+
+def get_questions(limit=20):
+    import random
+    pool=list(QUESTIONS_AZ)
+    random.shuffle(pool)
+    return pool[:max(1,min(100,int(limit)))]
+
+def validate_question_bank():
+    return [(i,"invalid") for i,(question,options,answer) in enumerate(QUESTIONS_AZ) if not question or len(options)!=4 or len(set(options))!=4 or answer not in range(4)]
+
+
+# ===== INLINE: game_question_bank_en.py =====
+"""One thousand original English arithmetic quiz questions."""
+QUESTIONS_EN = (
+    ("What is 60 minus 28?", ("33", "30", "37", "32"), 3),
+    ("Calculate 45 multiplied by 61.", ("2743", "2750", "2745", "2746"), 2),
+    ("What is 434 divided by 62?", ("12", "7", "8", "5"), 1),
+    ("What is 36 percent of 79?", ("28.44", "38.44", "18.44", "48.44"), 0),
+    ("What is 96 + 65?", ("162", "159", "166", "161"), 3),
+    ("What is 124 minus 113?", ("9", "16", "11", "12"), 2),
+    ("Calculate 130 multiplied by 40.", ("5205", "5200", "5201", "5198"), 1),
+    ("What is 10143 divided by 147?", ("69", "79", "59", "89"), 0),
+    ("What is 15 percent of 27?", ("5.05", "2.05", "9.05", "4.05"), 3),
+    ("What is 44 + 44?", ("86", "93", "88", "89"), 2),
+    ("What is 134 minus 61?", ("78", "73", "74", "71"), 1),
+    ("Calculate 78 multiplied by 19.", ("1482", "1492", "1472", "1502"), 0),
+    ("What is 4560 divided by 95?", ("49", "46", "53", "48"), 3),
+    ("What is 77 percent of 112?", ("84.24", "91.24", "86.24", "87.24"), 2),
+    ("What is 129 + 23?", ("157", "152", "153", "150"), 1),
+    ("What is 198 minus 146?", ("52", "62", "42", "72"), 0),
+    ("Calculate 26 multiplied by 81.", ("2107", "2104", "2111", "2106"), 3),
+    ("What is 1161 divided by 43?", ("25", "32", "27", "28"), 2),
+    ("What is 56 percent of 60?", ("38.6", "33.6", "34.6", "31.6"), 1),
+    ("What is 77 + 85?", ("162", "172", "152", "182"), 0),
+    ("What is 125 minus 94?", ("32", "29", "36", "31"), 3),
+    ("Calculate 111 multiplied by 60.", ("6658", "6665", "6660", "6661"), 2),
+    ("What is 768 divided by 128?", ("11", "6", "7", "4"), 1),
+    ("What is 35 percent of 145?", ("50.75", "60.75", "40.75", "70.75"), 0),
+    ("What is 25 + 64?", ("90", "87", "94", "89"), 3),
+    ("What is 52 minus 42?", ("8", "15", "10", "11"), 2),
+    ("Calculate 59 multiplied by 39.", ("2306", "2301", "2302", "2299"), 1),
+    ("What is 5168 divided by 76?", ("68", "78", "58", "88"), 0),
+    ("What is 14 percent of 93?", ("14.02", "11.02", "18.02", "13.02"), 3),
+    ("What is 110 + 43?", ("151", "158", "153", "154"), 2),
+    ("What is 199 minus 127?", ("77", "72", "73", "70"), 1),
+    ("Calculate 144 multiplied by 18.", ("2592", "2602", "2582", "2612"), 0),
+    ("What is 1128 divided by 24?", ("48", "45", "52", "47"), 3),
+    ("What is 76 percent of 41?", ("29.16", "36.16", "31.16", "32.16"), 2),
+    ("What is 58 + 22?", ("85", "80", "81", "78"), 1),
+    ("What is 126 minus 75?", ("51", "61", "41", "71"), 0),
+    ("Calculate 92 multiplied by 80.", ("7361", "7358", "7365", "7360"), 3),
+    ("What is 2834 divided by 109?", ("24", "31", "26", "27"), 2),
+    ("What is 55 percent of 126?", ("74.3", "69.3", "70.3", "67.3"), 1),
+    ("What is 143 + 84?", ("227", "237", "217", "247"), 0),
+    ("What is 53 minus 23?", ("31", "28", "35", "30"), 3),
+    ("Calculate 40 multiplied by 59.", ("2358", "2365", "2360", "2361"), 2),
+    ("What is 285 divided by 57?", ("10", "5", "6", "3"), 1),
+    ("What is 34 percent of 74?", ("25.16", "35.16", "15.16", "45.16"), 0),
+    ("What is 91 + 63?", ("155", "152", "159", "154"), 3),
+    ("What is 117 minus 108?", ("7", "14", "9", "10"), 2),
+    ("Calculate 125 multiplied by 38.", ("4755", "4750", "4751", "4748"), 1),
+    ("What is 9514 divided by 142?", ("67", "77", "57", "87"), 0),
+    ("What is 13 percent of 22?", ("3.86", "0.8599999999999999", "7.859999999999999", "2.86"), 3),
+    ("What is 39 + 42?", ("79", "86", "81", "82"), 2),
+    ("What is 127 minus 56?", ("76", "71", "72", "69"), 1),
+    ("Calculate 73 multiplied by 17.", ("1241", "1251", "1231", "1261"), 0),
+    ("What is 4140 divided by 90?", ("47", "44", "51", "46"), 3),
+    ("What is 75 percent of 107?", ("78.25", "85.25", "80.25", "81.25"), 2),
+    ("What is 124 + 21?", ("150", "145", "146", "143"), 1),
+    ("What is 191 minus 141?", ("50", "60", "40", "70"), 0),
+    ("Calculate 21 multiplied by 79.", ("1660", "1657", "1664", "1659"), 3),
+    ("What is 950 divided by 38?", ("23", "30", "25", "26"), 2),
+    ("What is 54 percent of 55?", ("34.7", "29.7", "30.7", "27.7"), 1),
+    ("What is 72 + 83?", ("155", "165", "145", "175"), 0),
+    ("What is 118 minus 89?", ("30", "27", "34", "29"), 3),
+    ("Calculate 106 multiplied by 58.", ("6146", "6153", "6148", "6149"), 2),
+    ("What is 492 divided by 123?", ("9", "4", "5", "2"), 1),
+    ("What is 33 percent of 140?", ("46.2", "56.2", "36.2", "66.2"), 0),
+    ("What is 20 + 62?", ("83", "80", "87", "82"), 3),
+    ("What is 45 minus 37?", ("6", "13", "8", "9"), 2),
+    ("Calculate 54 multiplied by 37.", ("2003", "1998", "1999", "1996"), 1),
+    ("What is 4686 divided by 71?", ("66", "76", "56", "86"), 0),
+    ("What is 12 percent of 88?", ("11.56", "8.56", "15.56", "10.56"), 3),
+    ("What is 105 + 41?", ("144", "151", "146", "147"), 2),
+    ("What is 192 minus 122?", ("75", "70", "71", "68"), 1),
+    ("Calculate 139 multiplied by 16.", ("2224", "2234", "2214", "2244"), 0),
+    ("What is 855 divided by 19?", ("46", "43", "50", "45"), 3),
+    ("What is 74 percent of 36?", ("24.64", "31.64", "26.64", "27.64"), 2),
+    ("What is 53 + 20?", ("78", "73", "74", "71"), 1),
+    ("What is 119 minus 70?", ("49", "59", "39", "69"), 0),
+    ("Calculate 87 multiplied by 78.", ("6787", "6784", "6791", "6786"), 3),
+    ("What is 2496 divided by 104?", ("22", "29", "24", "25"), 2),
+    ("What is 53 percent of 121?", ("69.13", "64.13", "65.13", "62.129999999999995"), 1),
+    ("What is 138 + 82?", ("220", "230", "210", "240"), 0),
+    ("What is 46 minus 18?", ("29", "26", "33", "28"), 3),
+    ("Calculate 35 multiplied by 57.", ("1993", "2000", "1995", "1996"), 2),
+    ("What is 156 divided by 52?", ("8", "3", "4", "1"), 1),
+    ("What is 32 percent of 69?", ("22.08", "32.08", "12.079999999999998", "42.08"), 0),
+    ("What is 86 + 61?", ("148", "145", "152", "147"), 3),
+    ("What is 110 minus 103?", ("5", "12", "7", "8"), 2),
+    ("Calculate 120 multiplied by 36.", ("4325", "4320", "4321", "4318"), 1),
+    ("What is 8905 divided by 137?", ("65", "75", "55", "85"), 0),
+    ("What is 11 percent of 17?", ("2.87", "-0.1299999999999999", "6.87", "1.87"), 3),
+    ("What is 34 + 40?", ("72", "79", "74", "75"), 2),
+    ("What is 120 minus 51?", ("74", "69", "70", "67"), 1),
+    ("Calculate 68 multiplied by 15.", ("1020", "1030", "1010", "1040"), 0),
+    ("What is 3740 divided by 85?", ("45", "42", "49", "44"), 3),
+    ("What is 73 percent of 102?", ("72.46", "79.46", "74.46", "75.46"), 2),
+    ("What is 119 + 19?", ("143", "138", "139", "136"), 1),
+    ("What is 184 minus 136?", ("48", "58", "38", "68"), 0),
+    ("Calculate 16 multiplied by 77.", ("1233", "1230", "1237", "1232"), 3),
+    ("What is 759 divided by 33?", ("21", "28", "23", "24"), 2),
+    ("What is 52 percent of 50?", ("31", "26", "27", "24"), 1),
+    ("What is 67 + 81?", ("148", "158", "138", "168"), 0),
+    ("What is 111 minus 84?", ("28", "25", "32", "27"), 3),
+    ("Calculate 101 multiplied by 56.", ("5654", "5661", "5656", "5657"), 2),
+    ("What is 10030 divided by 118?", ("90", "85", "86", "83"), 1),
+    ("What is 31 percent of 135?", ("41.85", "51.85", "31.85", "61.85"), 0),
+    ("What is 15 + 60?", ("76", "73", "80", "75"), 3),
+    ("What is 38 minus 32?", ("4", "11", "6", "7"), 2),
+    ("Calculate 49 multiplied by 35.", ("1720", "1715", "1716", "1713"), 1),
+    ("What is 4224 divided by 66?", ("64", "74", "54", "84"), 0),
+    ("What is 10 percent of 83?", ("9.3", "6.300000000000001", "13.3", "8.3"), 3),
+    ("What is 100 + 39?", ("137", "144", "139", "140"), 2),
+    ("What is 185 minus 117?", ("73", "68", "69", "66"), 1),
+    ("Calculate 134 multiplied by 14.", ("1876", "1886", "1866", "1896"), 0),
+    ("What is 602 divided by 14?", ("44", "41", "48", "43"), 3),
+    ("What is 72 percent of 31?", ("20.32", "27.32", "22.32", "23.32"), 2),
+    ("What is 48 + 18?", ("71", "66", "67", "64"), 1),
+    ("What is 112 minus 65?", ("47", "57", "37", "67"), 0),
+    ("Calculate 82 multiplied by 76.", ("6233", "6230", "6237", "6232"), 3),
+    ("What is 2178 divided by 99?", ("20", "27", "22", "23"), 2),
+    ("What is 51 percent of 116?", ("64.16", "59.16", "60.16", "57.16"), 1),
+    ("What is 133 + 80?", ("213", "223", "203", "233"), 0),
+    ("What is 39 minus 13?", ("27", "24", "31", "26"), 3),
+    ("Calculate 30 multiplied by 55.", ("1648", "1655", "1650", "1651"), 2),
+    ("What is 3948 divided by 47?", ("89", "84", "85", "82"), 1),
+    ("What is 30 percent of 64?", ("19.2", "29.2", "9.2", "39.2"), 0),
+    ("What is 81 + 59?", ("141", "138", "145", "140"), 3),
+    ("What is 103 minus 98?", ("3", "10", "5", "6"), 2),
+    ("Calculate 115 multiplied by 34.", ("3915", "3910", "3911", "3908"), 1),
+    ("What is 8316 divided by 132?", ("63", "73", "53", "83"), 0),
+    ("What is 9 percent of 12?", ("2.08", "-0.9199999999999999", "6.08", "1.08"), 3),
+    ("What is 29 + 38?", ("65", "72", "67", "68"), 2),
+    ("What is 113 minus 46?", ("72", "67", "68", "65"), 1),
+    ("Calculate 63 multiplied by 13.", ("819", "829", "809", "839"), 0),
+    ("What is 3360 divided by 80?", ("43", "40", "47", "42"), 3),
+    ("What is 71 percent of 97?", ("66.87", "73.87", "68.87", "69.87"), 2),
+    ("What is 114 + 17?", ("136", "131", "132", "129"), 1),
+    ("What is 177 minus 131?", ("46", "56", "36", "66"), 0),
+    ("Calculate 11 multiplied by 75.", ("826", "823", "830", "825"), 3),
+    ("What is 588 divided by 28?", ("19", "26", "21", "22"), 2),
+    ("What is 50 percent of 45?", ("27.5", "22.5", "23.5", "20.5"), 1),
+    ("What is 62 + 79?", ("141", "151", "131", "161"), 0),
+    ("What is 104 minus 79?", ("26", "23", "30", "25"), 3),
+    ("Calculate 96 multiplied by 54.", ("5182", "5189", "5184", "5185"), 2),
+    ("What is 9379 divided by 113?", ("88", "83", "84", "81"), 1),
+    ("What is 29 percent of 130?", ("37.7", "47.7", "27.700000000000003", "57.7"), 0),
+    ("What is 147 + 58?", ("206", "203", "210", "205"), 3),
+    ("What is 31 minus 27?", ("2", "9", "4", "5"), 2),
+    ("Calculate 44 multiplied by 33.", ("1457", "1452", "1453", "1450"), 1),
+    ("What is 3782 divided by 61?", ("62", "72", "52", "82"), 0),
+    ("What is 8 percent of 78?", ("7.24", "4.24", "11.24", "6.24"), 3),
+    ("What is 95 + 37?", ("130", "137", "132", "133"), 2),
+    ("What is 178 minus 112?", ("71", "66", "67", "64"), 1),
+    ("Calculate 129 multiplied by 12.", ("1548", "1558", "1538", "1568"), 0),
+    ("What is 5986 divided by 146?", ("42", "39", "46", "41"), 3),
+    ("What is 70 percent of 26?", ("16.2", "23.2", "18.2", "19.2"), 2),
+    ("What is 43 + 16?", ("64", "59", "60", "57"), 1),
+    ("What is 105 minus 60?", ("45", "55", "35", "65"), 0),
+    ("Calculate 77 multiplied by 74.", ("5699", "5696", "5703", "5698"), 3),
+    ("What is 1880 divided by 94?", ("18", "25", "20", "21"), 2),
+    ("What is 49 percent of 111?", ("59.39", "54.39", "55.39", "52.39"), 1),
+    ("What is 128 + 78?", ("206", "216", "196", "226"), 0),
+    ("What is 169 minus 145?", ("25", "22", "29", "24"), 3),
+    ("Calculate 25 multiplied by 53.", ("1323", "1330", "1325", "1326"), 2),
+    ("What is 3444 divided by 42?", ("87", "82", "83", "80"), 1),
+    ("What is 28 percent of 59?", ("16.52", "26.52", "6.52", "36.519999999999996"), 0),
+    ("What is 76 + 57?", ("134", "131", "138", "133"), 3),
+    ("What is 96 minus 93?", ("1", "8", "3", "4"), 2),
+    ("Calculate 110 multiplied by 32.", ("3525", "3520", "3521", "3518"), 1),
+    ("What is 7747 divided by 127?", ("61", "71", "51", "81"), 0),
+    ("What is 7 percent of 144?", ("11.08", "8.08", "15.08", "10.08"), 3),
+    ("What is 24 + 36?", ("58", "65", "60", "61"), 2),
+    ("What is 106 minus 41?", ("70", "65", "66", "63"), 1),
+    ("Calculate 58 multiplied by 11.", ("638", "648", "628", "658"), 0),
+    ("What is 3000 divided by 75?", ("41", "38", "45", "40"), 3),
+    ("What is 69 percent of 92?", ("61.48", "68.47999999999999", "63.48", "64.47999999999999"), 2),
+    ("What is 109 + 15?", ("129", "124", "125", "122"), 1),
+    ("What is 170 minus 126?", ("44", "54", "34", "64"), 0),
+    ("Calculate 143 multiplied by 73.", ("10440", "10437", "10444", "10439"), 3),
+    ("What is 437 divided by 23?", ("17", "24", "19", "20"), 2),
+    ("What is 48 percent of 40?", ("24.2", "19.2", "20.2", "17.2"), 1),
+    ("What is 57 + 77?", ("134", "144", "124", "154"), 0),
+    ("What is 97 minus 74?", ("24", "21", "28", "23"), 3),
+    ("Calculate 91 multiplied by 52.", ("4730", "4737", "4732", "4733"), 2),
+    ("What is 8748 divided by 108?", ("86", "81", "82", "79"), 1),
+    ("What is 27 percent of 125?", ("33.75", "43.75", "23.75", "53.75"), 0),
+    ("What is 142 + 56?", ("199", "196", "203", "198"), 3),
+    ("What is 107 minus 22?", ("83", "90", "85", "86"), 2),
+    ("Calculate 39 multiplied by 31.", ("1214", "1209", "1210", "1207"), 1),
+    ("What is 3360 divided by 56?", ("60", "70", "50", "80"), 0),
+    ("What is 6 percent of 73?", ("5.38", "2.38", "9.379999999999999", "4.38"), 3),
+    ("What is 90 + 35?", ("123", "130", "125", "126"), 2),
+    ("What is 171 minus 107?", ("69", "64", "65", "62"), 1),
+    ("Calculate 124 multiplied by 10.", ("1240", "1250", "1230", "1260"), 0),
+    ("What is 5499 divided by 141?", ("40", "37", "44", "39"), 3),
+    ("What is 68 percent of 21?", ("12.28", "19.28", "14.28", "15.28"), 2),
+    ("What is 38 + 14?", ("57", "52", "53", "50"), 1),
+    ("What is 98 minus 55?", ("43", "53", "33", "63"), 0),
+    ("Calculate 72 multiplied by 72.", ("5185", "5182", "5189", "5184"), 3),
+    ("What is 1602 divided by 89?", ("16", "23", "18", "19"), 2),
+    ("What is 47 percent of 106?", ("54.82", "49.82", "50.82", "47.82"), 1),
+    ("What is 123 + 76?", ("199", "209", "189", "219"), 0),
+    ("What is 162 minus 140?", ("23", "20", "27", "22"), 3),
+    ("Calculate 20 multiplied by 51.", ("1018", "1025", "1020", "1021"), 2),
+    ("What is 2960 divided by 37?", ("85", "80", "81", "78"), 1),
+    ("What is 26 percent of 54?", ("14.04", "24.04", "4.039999999999999", "34.04"), 0),
+    ("What is 71 + 55?", ("127", "124", "131", "126"), 3),
+    ("What is 172 minus 88?", ("82", "89", "84", "85"), 2),
+    ("Calculate 105 multiplied by 30.", ("3155", "3150", "3151", "3148"), 1),
+    ("What is 7198 divided by 122?", ("59", "69", "49", "79"), 0),
+    ("What is 5 percent of 139?", ("7.95", "4.95", "11.95", "6.95"), 3),
+    ("What is 19 + 34?", ("51", "58", "53", "54"), 2),
+    ("What is 99 minus 36?", ("68", "63", "64", "61"), 1),
+    ("Calculate 53 multiplied by 9.", ("477", "487", "467", "497"), 0),
+    ("What is 2660 divided by 70?", ("39", "36", "43", "38"), 3),
+    ("What is 67 percent of 87?", ("56.29", "63.29", "58.29", "59.29"), 2),
+    ("What is 104 + 13?", ("122", "117", "118", "115"), 1),
+    ("What is 163 minus 121?", ("42", "52", "32", "62"), 0),
+    ("Calculate 138 multiplied by 71.", ("9799", "9796", "9803", "9798"), 3),
+    ("What is 306 divided by 18?", ("15", "22", "17", "18"), 2),
+    ("What is 46 percent of 35?", ("21.1", "16.1", "17.1", "14.100000000000001"), 1),
+    ("What is 52 + 75?", ("127", "137", "117", "147"), 0),
+    ("What is 90 minus 69?", ("22", "19", "26", "21"), 3),
+    ("Calculate 86 multiplied by 50.", ("4298", "4305", "4300", "4301"), 2),
+    ("What is 8137 divided by 103?", ("84", "79", "80", "77"), 1),
+    ("What is 25 percent of 120?", ("30", "40", "20", "50"), 0),
+    ("What is 137 + 54?", ("192", "189", "196", "191"), 3),
+    ("What is 100 minus 17?", ("81", "88", "83", "84"), 2),
+    ("Calculate 34 multiplied by 29.", ("991", "986", "987", "984"), 1),
+    ("What is 2958 divided by 51?", ("58", "68", "48", "78"), 0),
+    ("What is 4 percent of 68?", ("3.72", "0.7200000000000002", "7.720000000000001", "2.72"), 3),
+    ("What is 85 + 33?", ("116", "123", "118", "119"), 2),
+    ("What is 164 minus 102?", ("67", "62", "63", "60"), 1),
+    ("Calculate 119 multiplied by 8.", ("952", "962", "942", "972"), 0),
+    ("What is 5032 divided by 136?", ("38", "35", "42", "37"), 3),
+    ("What is 66 percent of 16?", ("8.56", "15.56", "10.56", "11.56"), 2),
+    ("What is 33 + 12?", ("50", "45", "46", "43"), 1),
+    ("What is 91 minus 50?", ("41", "51", "31", "61"), 0),
+    ("Calculate 67 multiplied by 70.", ("4691", "4688", "4695", "4690"), 3),
+    ("What is 1344 divided by 84?", ("14", "21", "16", "17"), 2),
+    ("What is 45 percent of 101?", ("50.45", "45.45", "46.45", "43.45"), 1),
+    ("What is 118 + 74?", ("192", "202", "182", "212"), 0),
+    ("What is 155 minus 135?", ("21", "18", "25", "20"), 3),
+    ("Calculate 15 multiplied by 49.", ("733", "740", "735", "736"), 2),
+    ("What is 2496 divided by 32?", ("83", "78", "79", "76"), 1),
+    ("What is 24 percent of 49?", ("11.76", "21.759999999999998", "1.7599999999999998", "31.759999999999998"), 0),
+    ("What is 66 + 53?", ("120", "117", "124", "119"), 3),
+    ("What is 165 minus 83?", ("80", "87", "82", "83"), 2),
+    ("Calculate 100 multiplied by 28.", ("2805", "2800", "2801", "2798"), 1),
+    ("What is 6669 divided by 117?", ("57", "67", "47", "77"), 0),
+    ("What is 3 percent of 134?", ("5.02", "2.0199999999999996", "9.02", "4.02"), 3),
+    ("What is 14 + 32?", ("44", "51", "46", "47"), 2),
+    ("What is 92 minus 31?", ("66", "61", "62", "59"), 1),
+    ("Calculate 48 multiplied by 7.", ("336", "346", "326", "356"), 0),
+    ("What is 2340 divided by 65?", ("37", "34", "41", "36"), 3),
+    ("What is 65 percent of 82?", ("51.3", "58.3", "53.3", "54.3"), 2),
+    ("What is 99 + 11?", ("115", "110", "111", "108"), 1),
+    ("What is 156 minus 116?", ("40", "50", "30", "60"), 0),
+    ("Calculate 133 multiplied by 69.", ("9178", "9175", "9182", "9177"), 3),
+    ("What is 195 divided by 13?", ("13", "20", "15", "16"), 2),
+    ("What is 44 percent of 30?", ("18.2", "13.2", "14.2", "11.2"), 1),
+    ("What is 47 + 73?", ("120", "130", "110", "140"), 0),
+    ("What is 83 minus 64?", ("20", "17", "24", "19"), 3),
+    ("Calculate 81 multiplied by 48.", ("3886", "3893", "3888", "3889"), 2),
+    ("What is 7546 divided by 98?", ("82", "77", "78", "75"), 1),
+    ("What is 23 percent of 115?", ("26.45", "36.45", "16.45", "46.45"), 0),
+    ("What is 132 + 52?", ("185", "182", "189", "184"), 3),
+    ("What is 93 minus 12?", ("79", "86", "81", "82"), 2),
+    ("Calculate 29 multiplied by 27.", ("788", "783", "784", "781"), 1),
+    ("What is 2576 divided by 46?", ("56", "66", "46", "76"), 0),
+    ("What is 85 percent of 63?", ("54.55", "51.55", "58.55", "53.55"), 3),
+    ("What is 80 + 31?", ("109", "116", "111", "112"), 2),
+    ("What is 157 minus 97?", ("65", "60", "61", "58"), 1),
+    ("Calculate 114 multiplied by 6.", ("684", "694", "674", "704"), 0),
+    ("What is 4585 divided by 131?", ("36", "33", "40", "35"), 3),
+    ("What is 64 percent of 11?", ("5.04", "12.04", "7.04", "8.04"), 2),
+    ("What is 28 + 10?", ("43", "38", "39", "36"), 1),
+    ("What is 84 minus 45?", ("39", "49", "29", "59"), 0),
+    ("Calculate 62 multiplied by 68.", ("4217", "4214", "4221", "4216"), 3),
+    ("What is 1106 divided by 79?", ("12", "19", "14", "15"), 2),
+    ("What is 43 percent of 96?", ("46.28", "41.28", "42.28", "39.28"), 1),
+    ("What is 113 + 72?", ("185", "195", "175", "205"), 0),
+    ("What is 148 minus 130?", ("19", "16", "23", "18"), 3),
+    ("Calculate 147 multiplied by 47.", ("6907", "6914", "6909", "6910"), 2),
+    ("What is 2052 divided by 27?", ("81", "76", "77", "74"), 1),
+    ("What is 22 percent of 44?", ("9.68", "19.68", "0", "29.68"), 0),
+    ("What is 61 + 51?", ("113", "110", "117", "112"), 3),
+    ("What is 158 minus 78?", ("78", "85", "80", "81"), 2),
+    ("Calculate 95 multiplied by 26.", ("2475", "2470", "2471", "2468"), 1),
+    ("What is 6160 divided by 112?", ("55", "65", "45", "75"), 0),
+    ("What is 84 percent of 129?", ("109.36", "106.36", "113.36", "108.36"), 3),
+    ("What is 146 + 30?", ("174", "181", "176", "177"), 2),
+    ("What is 85 minus 26?", ("64", "59", "60", "57"), 1),
+    ("Calculate 43 multiplied by 5.", ("215", "225", "205", "235"), 0),
+    ("What is 2040 divided by 60?", ("35", "32", "39", "34"), 3),
+    ("What is 63 percent of 77?", ("46.51", "53.51", "48.51", "49.51"), 2),
+    ("What is 94 + 9?", ("108", "103", "104", "101"), 1),
+    ("What is 149 minus 111?", ("38", "48", "28", "58"), 0),
+    ("Calculate 128 multiplied by 67.", ("8577", "8574", "8581", "8576"), 3),
+    ("What is 1885 divided by 145?", ("11", "18", "13", "14"), 2),
+    ("What is 42 percent of 25?", ("15.5", "10.5", "11.5", "8.5"), 1),
+    ("What is 42 + 71?", ("113", "123", "103", "133"), 0),
+    ("What is 76 minus 59?", ("18", "15", "22", "17"), 3),
+    ("Calculate 76 multiplied by 46.", ("3494", "3501", "3496", "3497"), 2),
+    ("What is 6975 divided by 93?", ("80", "75", "76", "73"), 1),
+    ("What is 21 percent of 110?", ("23.1", "33.1", "13.100000000000001", "43.1"), 0),
+    ("What is 127 + 50?", ("178", "175", "182", "177"), 3),
+    ("What is 223 minus 144?", ("77", "84", "79", "80"), 2),
+    ("Calculate 24 multiplied by 25.", ("605", "600", "601", "598"), 1),
+    ("What is 2214 divided by 41?", ("54", "64", "44", "74"), 0),
+    ("What is 83 percent of 58?", ("49.14", "46.14", "53.14", "48.14"), 3),
+    ("What is 75 + 29?", ("102", "109", "104", "105"), 2),
+    ("What is 150 minus 92?", ("63", "58", "59", "56"), 1),
+    ("Calculate 109 multiplied by 4.", ("436", "446", "426", "456"), 0),
+    ("What is 4158 divided by 126?", ("34", "31", "38", "33"), 3),
+    ("What is 62 percent of 143?", ("86.66", "93.66", "88.66", "89.66"), 2),
+    ("What is 23 + 8?", ("36", "31", "32", "29"), 1),
+    ("What is 77 minus 40?", ("37", "47", "27", "57"), 0),
+    ("Calculate 57 multiplied by 66.", ("3763", "3760", "3767", "3762"), 3),
+    ("What is 888 divided by 74?", ("10", "17", "12", "13"), 2),
+    ("What is 41 percent of 91?", ("42.31", "37.31", "38.31", "35.31"), 1),
+    ("What is 108 + 70?", ("178", "188", "168", "198"), 0),
+    ("What is 141 minus 125?", ("17", "14", "21", "16"), 3),
+    ("Calculate 142 multiplied by 45.", ("6388", "6395", "6390", "6391"), 2),
+    ("What is 1628 divided by 22?", ("79", "74", "75", "72"), 1),
+    ("What is 20 percent of 39?", ("7.8", "17.8", "0", "27.8"), 0),
+    ("What is 56 + 49?", ("106", "103", "110", "105"), 3),
+    ("What is 151 minus 73?", ("76", "83", "78", "79"), 2),
+    ("Calculate 90 multiplied by 24.", ("2165", "2160", "2161", "2158"), 1),
+    ("What is 5671 divided by 107?", ("53", "63", "43", "73"), 0),
+    ("What is 82 percent of 124?", ("102.68", "99.68", "106.68", "101.68"), 3),
+    ("What is 141 + 28?", ("167", "174", "169", "170"), 2),
+    ("What is 78 minus 21?", ("62", "57", "58", "55"), 1),
+    ("Calculate 38 multiplied by 3.", ("114", "124", "104", "134"), 0),
+    ("What is 1760 divided by 55?", ("33", "30", "37", "32"), 3),
+    ("What is 61 percent of 72?", ("41.92", "48.92", "43.92", "44.92"), 2),
+    ("What is 89 + 7?", ("101", "96", "97", "94"), 1),
+    ("What is 142 minus 106?", ("36", "46", "26", "56"), 0),
+    ("Calculate 123 multiplied by 65.", ("7996", "7993", "8000", "7995"), 3),
+    ("What is 1540 divided by 140?", ("9", "16", "11", "12"), 2),
+    ("What is 40 percent of 20?", ("13", "8", "9", "6"), 1),
+    ("What is 37 + 69?", ("106", "116", "96", "126"), 0),
+    ("What is 69 minus 54?", ("16", "13", "20", "15"), 3),
+    ("Calculate 71 multiplied by 44.", ("3122", "3129", "3124", "3125"), 2),
+    ("What is 6424 divided by 88?", ("78", "73", "74", "71"), 1),
+    ("What is 19 percent of 105?", ("19.95", "29.95", "9.95", "39.95"), 0),
+    ("What is 122 + 48?", ("171", "168", "175", "170"), 3),
+    ("What is 216 minus 139?", ("75", "82", "77", "78"), 2),
+    ("Calculate 19 multiplied by 23.", ("442", "437", "438", "435"), 1),
+    ("What is 1872 divided by 36?", ("52", "62", "42", "72"), 0),
+    ("What is 81 percent of 53?", ("43.93", "40.93", "47.93", "42.93"), 3),
+    ("What is 70 + 27?", ("95", "102", "97", "98"), 2),
+    ("What is 143 minus 87?", ("61", "56", "57", "54"), 1),
+    ("Calculate 104 multiplied by 85.", ("8840", "8850", "8830", "8860"), 0),
+    ("What is 3751 divided by 121?", ("32", "29", "36", "31"), 3),
+    ("What is 60 percent of 138?", ("80.8", "87.8", "82.8", "83.8"), 2),
+    ("What is 18 + 6?", ("29", "24", "25", "22"), 1),
+    ("What is 70 minus 35?", ("35", "45", "25", "55"), 0),
+    ("Calculate 52 multiplied by 64.", ("3329", "3326", "3333", "3328"), 3),
+    ("What is 690 divided by 69?", ("8", "15", "10", "11"), 2),
+    ("What is 39 percent of 86?", ("38.54", "33.54", "34.54", "31.54"), 1),
+    ("What is 103 + 68?", ("171", "181", "161", "191"), 0),
+    ("What is 134 minus 120?", ("15", "12", "19", "14"), 3),
+    ("Calculate 137 multiplied by 43.", ("5889", "5896", "5891", "5892"), 2),
+    ("What is 1224 divided by 17?", ("77", "72", "73", "70"), 1),
+    ("What is 18 percent of 34?", ("6.12", "16.12", "0", "26.12"), 0),
+    ("What is 51 + 47?", ("99", "96", "103", "98"), 3),
+    ("What is 144 minus 68?", ("74", "81", "76", "77"), 2),
+    ("Calculate 85 multiplied by 22.", ("1875", "1870", "1871", "1868"), 1),
+    ("What is 5202 divided by 102?", ("51", "61", "41", "71"), 0),
+    ("What is 80 percent of 119?", ("96.2", "93.2", "100.2", "95.2"), 3),
+    ("What is 136 + 26?", ("160", "167", "162", "163"), 2),
+    ("What is 71 minus 16?", ("60", "55", "56", "53"), 1),
+    ("Calculate 33 multiplied by 84.", ("2772", "2782", "2762", "2792"), 0),
+    ("What is 1500 divided by 50?", ("31", "28", "35", "30"), 3),
+    ("What is 59 percent of 67?", ("37.53", "44.53", "39.53", "40.53"), 2),
+    ("What is 84 + 5?", ("94", "89", "90", "87"), 1),
+    ("What is 135 minus 101?", ("34", "44", "24", "54"), 0),
+    ("Calculate 118 multiplied by 63.", ("7435", "7432", "7439", "7434"), 3),
+    ("What is 1215 divided by 135?", ("7", "14", "9", "10"), 2),
+    ("What is 38 percent of 15?", ("10.7", "5.7", "6.7", "3.7"), 1),
+    ("What is 32 + 67?", ("99", "109", "89", "119"), 0),
+    ("What is 62 minus 49?", ("14", "11", "18", "13"), 3),
+    ("Calculate 66 multiplied by 42.", ("2770", "2777", "2772", "2773"), 2),
+    ("What is 5893 divided by 83?", ("76", "71", "72", "69"), 1),
+    ("What is 17 percent of 100?", ("17", "27", "7", "37"), 0),
+    ("What is 117 + 46?", ("164", "161", "168", "163"), 3),
+    ("What is 209 minus 134?", ("73", "80", "75", "76"), 2),
+    ("Calculate 14 multiplied by 21.", ("299", "294", "295", "292"), 1),
+    ("What is 1550 divided by 31?", ("50", "60", "40", "70"), 0),
+    ("What is 79 percent of 48?", ("38.92", "35.92", "42.92", "37.92"), 3),
+    ("What is 65 + 25?", ("88", "95", "90", "91"), 2),
+    ("What is 136 minus 82?", ("59", "54", "55", "52"), 1),
+    ("Calculate 99 multiplied by 83.", ("8217", "8227", "8207", "8237"), 0),
+    ("What is 3364 divided by 116?", ("30", "27", "34", "29"), 3),
+    ("What is 58 percent of 133?", ("75.14", "82.14", "77.14", "78.14"), 2),
+    ("What is 13 + 4?", ("22", "17", "18", "15"), 1),
+    ("What is 63 minus 30?", ("33", "43", "23", "53"), 0),
+    ("Calculate 47 multiplied by 62.", ("2915", "2912", "2919", "2914"), 3),
+    ("What is 512 divided by 64?", ("6", "13", "8", "9"), 2),
+    ("What is 37 percent of 81?", ("34.97", "29.97", "30.97", "27.97"), 1),
+    ("What is 98 + 66?", ("164", "174", "154", "184"), 0),
+    ("What is 127 minus 115?", ("13", "10", "17", "12"), 3),
+    ("Calculate 132 multiplied by 41.", ("5410", "5417", "5412", "5413"), 2),
+    ("What is 840 divided by 12?", ("75", "70", "71", "68"), 1),
+    ("What is 16 percent of 29?", ("4.64", "14.64", "0", "24.64"), 0),
+    ("What is 46 + 45?", ("92", "89", "96", "91"), 3),
+    ("What is 137 minus 63?", ("72", "79", "74", "75"), 2),
+    ("Calculate 80 multiplied by 20.", ("1605", "1600", "1601", "1598"), 1),
+    ("What is 4753 divided by 97?", ("49", "59", "39", "69"), 0),
+    ("What is 78 percent of 114?", ("89.92", "86.92", "93.92", "88.92"), 3),
+    ("What is 131 + 24?", ("153", "160", "155", "156"), 2),
+    ("What is 64 minus 11?", ("58", "53", "54", "51"), 1),
+    ("Calculate 28 multiplied by 82.", ("2296", "2306", "2286", "2316"), 0),
+    ("What is 1260 divided by 45?", ("29", "26", "33", "28"), 3),
+    ("What is 57 percent of 62?", ("33.34", "40.34", "35.34", "36.34"), 2),
+    ("What is 79 + 3?", ("87", "82", "83", "80"), 1),
+    ("What is 128 minus 96?", ("32", "42", "22", "52"), 0),
+    ("Calculate 113 multiplied by 61.", ("6894", "6891", "6898", "6893"), 3),
+    ("What is 910 divided by 130?", ("5", "12", "7", "8"), 2),
+    ("What is 36 percent of 147?", ("57.92", "52.92", "53.92", "50.92"), 1),
+    ("What is 27 + 65?", ("92", "102", "82", "112"), 0),
+    ("What is 55 minus 44?", ("12", "9", "16", "11"), 3),
+    ("Calculate 61 multiplied by 40.", ("2438", "2445", "2440", "2441"), 2),
+    ("What is 5382 divided by 78?", ("74", "69", "70", "67"), 1),
+    ("What is 15 percent of 95?", ("14.25", "24.25", "4.25", "34.25"), 0),
+    ("What is 112 + 44?", ("157", "154", "161", "156"), 3),
+    ("What is 202 minus 129?", ("71", "78", "73", "74"), 2),
+    ("Calculate 146 multiplied by 19.", ("2779", "2774", "2775", "2772"), 1),
+    ("What is 1248 divided by 26?", ("48", "58", "38", "68"), 0),
+    ("What is 77 percent of 43?", ("34.11", "31.11", "38.11", "33.11"), 3),
+    ("What is 60 + 23?", ("81", "88", "83", "84"), 2),
+    ("What is 129 minus 77?", ("57", "52", "53", "50"), 1),
+    ("Calculate 94 multiplied by 81.", ("7614", "7624", "7604", "7634"), 0),
+    ("What is 2997 divided by 111?", ("28", "25", "32", "27"), 3),
+    ("What is 56 percent of 128?", ("69.68", "76.68", "71.68", "72.68"), 2),
+    ("What is 145 + 85?", ("235", "230", "231", "228"), 1),
+    ("What is 56 minus 25?", ("31", "41", "21", "51"), 0),
+    ("Calculate 42 multiplied by 60.", ("2521", "2518", "2525", "2520"), 3),
+    ("What is 354 divided by 59?", ("4", "11", "6", "7"), 2),
+    ("What is 35 percent of 76?", ("31.6", "26.6", "27.6", "24.6"), 1),
+    ("What is 93 + 64?", ("157", "167", "147", "177"), 0),
+    ("What is 120 minus 110?", ("11", "8", "15", "10"), 3),
+    ("Calculate 127 multiplied by 39.", ("4951", "4958", "4953", "4954"), 2),
+    ("What is 9792 divided by 144?", ("73", "68", "69", "66"), 1),
+    ("What is 14 percent of 24?", ("3.36", "13.36", "0", "23.36"), 0),
+    ("What is 41 + 43?", ("85", "82", "89", "84"), 3),
+    ("What is 130 minus 58?", ("70", "77", "72", "73"), 2),
+    ("Calculate 75 multiplied by 18.", ("1355", "1350", "1351", "1348"), 1),
+    ("What is 4324 divided by 92?", ("47", "57", "37", "67"), 0),
+    ("What is 76 percent of 109?", ("83.84", "80.84", "87.84", "82.84"), 3),
+    ("What is 126 + 22?", ("146", "153", "148", "149"), 2),
+    ("What is 194 minus 143?", ("56", "51", "52", "49"), 1),
+    ("Calculate 23 multiplied by 80.", ("1840", "1850", "1830", "1860"), 0),
+    ("What is 1040 divided by 40?", ("27", "24", "31", "26"), 3),
+    ("What is 55 percent of 57?", ("29.35", "36.35", "31.35", "32.35"), 2),
+    ("What is 74 + 84?", ("163", "158", "159", "156"), 1),
+    ("What is 121 minus 91?", ("30", "40", "20", "50"), 0),
+    ("Calculate 108 multiplied by 59.", ("6373", "6370", "6377", "6372"), 3),
+    ("What is 625 divided by 125?", ("3", "10", "5", "6"), 2),
+    ("What is 34 percent of 142?", ("53.28", "48.28", "49.28", "46.28"), 1),
+    ("What is 22 + 63?", ("85", "95", "75", "105"), 0),
+    ("What is 48 minus 39?", ("10", "7", "14", "9"), 3),
+    ("Calculate 56 multiplied by 38.", ("2126", "2133", "2128", "2129"), 2),
+    ("What is 4891 divided by 73?", ("72", "67", "68", "65"), 1),
+    ("What is 13 percent of 90?", ("11.7", "21.7", "1.6999999999999993", "31.7"), 0),
+    ("What is 107 + 42?", ("150", "147", "154", "149"), 3),
+    ("What is 195 minus 124?", ("69", "76", "71", "72"), 2),
+    ("Calculate 141 multiplied by 17.", ("2402", "2397", "2398", "2395"), 1),
+    ("What is 966 divided by 21?", ("46", "56", "36", "66"), 0),
+    ("What is 75 percent of 38?", ("29.5", "26.5", "33.5", "28.5"), 3),
+    ("What is 55 + 21?", ("74", "81", "76", "77"), 2),
+    ("What is 122 minus 72?", ("55", "50", "51", "48"), 1),
+    ("Calculate 89 multiplied by 79.", ("7031", "7041", "7021", "7051"), 0),
+    ("What is 2650 divided by 106?", ("26", "23", "30", "25"), 3),
+    ("What is 54 percent of 123?", ("64.42", "71.42", "66.42", "67.42"), 2),
+    ("What is 140 + 83?", ("228", "223", "224", "221"), 1),
+    ("What is 49 minus 20?", ("29", "39", "19", "49"), 0),
+    ("Calculate 37 multiplied by 58.", ("2147", "2144", "2151", "2146"), 3),
+    ("What is 216 divided by 54?", ("2", "9", "4", "5"), 2),
+    ("What is 33 percent of 71?", ("28.43", "23.43", "24.43", "21.43"), 1),
+    ("What is 88 + 62?", ("150", "160", "140", "170"), 0),
+    ("What is 113 minus 105?", ("9", "6", "13", "8"), 3),
+    ("Calculate 122 multiplied by 37.", ("4512", "4519", "4514", "4515"), 2),
+    ("What is 9174 divided by 139?", ("71", "66", "67", "64"), 1),
+    ("What is 12 percent of 19?", ("2.28", "12.28", "0", "22.28"), 0),
+    ("What is 36 + 41?", ("78", "75", "82", "77"), 3),
+    ("What is 123 minus 53?", ("68", "75", "70", "71"), 2),
+    ("Calculate 70 multiplied by 16.", ("1125", "1120", "1121", "1118"), 1),
+    ("What is 3915 divided by 87?", ("45", "55", "35", "65"), 0),
+    ("What is 74 percent of 104?", ("77.96", "74.96", "81.96", "76.96"), 3),
+    ("What is 121 + 20?", ("139", "146", "141", "142"), 2),
+    ("What is 187 minus 138?", ("54", "49", "50", "47"), 1),
+    ("Calculate 18 multiplied by 78.", ("1404", "1414", "1394", "1424"), 0),
+    ("What is 840 divided by 35?", ("25", "22", "29", "24"), 3),
+    ("What is 53 percent of 52?", ("25.56", "32.56", "27.56", "28.56"), 2),
+    ("What is 69 + 82?", ("156", "151", "152", "149"), 1),
+    ("What is 114 minus 86?", ("28", "38", "18", "48"), 0),
+    ("Calculate 103 multiplied by 57.", ("5872", "5869", "5876", "5871"), 3),
+    ("What is 360 divided by 120?", ("1", "8", "3", "4"), 2),
+    ("What is 32 percent of 137?", ("48.84", "43.84", "44.84", "41.84"), 1),
+    ("What is 17 + 61?", ("78", "88", "68", "98"), 0),
+    ("What is 41 minus 34?", ("8", "5", "12", "7"), 3),
+    ("Calculate 51 multiplied by 36.", ("1834", "1841", "1836", "1837"), 2),
+    ("What is 4420 divided by 68?", ("70", "65", "66", "63"), 1),
+    ("What is 11 percent of 85?", ("9.35", "19.35", "0", "29.35"), 0),
+    ("What is 102 + 40?", ("143", "140", "147", "142"), 3),
+    ("What is 188 minus 119?", ("67", "74", "69", "70"), 2),
+    ("Calculate 136 multiplied by 15.", ("2045", "2040", "2041", "2038"), 1),
+    ("What is 704 divided by 16?", ("44", "54", "34", "64"), 0),
+    ("What is 73 percent of 33?", ("25.09", "22.09", "29.09", "24.09"), 3),
+    ("What is 50 + 19?", ("67", "74", "69", "70"), 2),
+    ("What is 115 minus 67?", ("53", "48", "49", "46"), 1),
+    ("Calculate 84 multiplied by 77.", ("6468", "6478", "6458", "6488"), 0),
+    ("What is 2323 divided by 101?", ("24", "21", "28", "23"), 3),
+    ("What is 52 percent of 118?", ("59.36", "66.36", "61.36", "62.36"), 2),
+    ("What is 135 + 81?", ("221", "216", "217", "214"), 1),
+    ("What is 42 minus 15?", ("27", "37", "17", "47"), 0),
+    ("Calculate 32 multiplied by 56.", ("1793", "1790", "1797", "1792"), 3),
+    ("What is 4165 divided by 49?", ("83", "90", "85", "86"), 2),
+    ("What is 31 percent of 66?", ("25.46", "20.46", "21.46", "18.46"), 1),
+    ("What is 83 + 60?", ("143", "153", "133", "163"), 0),
+    ("What is 106 minus 100?", ("7", "4", "11", "6"), 3),
+    ("Calculate 117 multiplied by 35.", ("4093", "4100", "4095", "4096"), 2),
+    ("What is 8576 divided by 134?", ("69", "64", "65", "62"), 1),
+    ("What is 10 percent of 14?", ("1.4", "11.4", "0", "21.4"), 0),
+    ("What is 31 + 39?", ("71", "68", "75", "70"), 3),
+    ("What is 116 minus 48?", ("66", "73", "68", "69"), 2),
+    ("Calculate 65 multiplied by 14.", ("915", "910", "911", "908"), 1),
+    ("What is 3526 divided by 82?", ("43", "53", "33", "63"), 0),
+    ("What is 72 percent of 99?", ("72.28", "69.28", "76.28", "71.28"), 3),
+    ("What is 116 + 18?", ("132", "139", "134", "135"), 2),
+    ("What is 180 minus 133?", ("52", "47", "48", "45"), 1),
+    ("Calculate 13 multiplied by 76.", ("988", "998", "978", "1008"), 0),
+    ("What is 660 divided by 30?", ("23", "20", "27", "22"), 3),
+    ("What is 51 percent of 47?", ("21.97", "28.97", "23.97", "24.97"), 2),
+    ("What is 64 + 80?", ("149", "144", "145", "142"), 1),
+    ("What is 107 minus 81?", ("26", "36", "16", "46"), 0),
+    ("Calculate 98 multiplied by 55.", ("5391", "5388", "5395", "5390"), 3),
+    ("What is 9660 divided by 115?", ("82", "89", "84", "85"), 2),
+    ("What is 30 percent of 132?", ("44.6", "39.6", "40.6", "37.6"), 1),
+    ("What is 12 + 59?", ("71", "81", "61", "91"), 0),
+    ("What is 34 minus 29?", ("6", "3", "10", "5"), 3),
+    ("Calculate 46 multiplied by 34.", ("1562", "1569", "1564", "1565"), 2),
+    ("What is 3969 divided by 63?", ("68", "63", "64", "61"), 1),
+    ("What is 9 percent of 80?", ("7.2", "17.2", "0", "27.2"), 0),
+    ("What is 97 + 38?", ("136", "133", "140", "135"), 3),
+    ("What is 181 minus 114?", ("65", "72", "67", "68"), 2),
+    ("Calculate 131 multiplied by 13.", ("1708", "1703", "1704", "1701"), 1),
+    ("What is 462 divided by 11?", ("42", "52", "32", "62"), 0),
+    ("What is 71 percent of 28?", ("20.88", "17.88", "24.88", "19.88"), 3),
+    ("What is 45 + 17?", ("60", "67", "62", "63"), 2),
+    ("What is 108 minus 62?", ("51", "46", "47", "44"), 1),
+    ("Calculate 79 multiplied by 75.", ("5925", "5935", "5915", "5945"), 0),
+    ("What is 2016 divided by 96?", ("22", "19", "26", "21"), 3),
+    ("What is 50 percent of 113?", ("54.5", "61.5", "56.5", "57.5"), 2),
+    ("What is 130 + 79?", ("214", "209", "210", "207"), 1),
+    ("What is 172 minus 147?", ("25", "35", "15", "45"), 0),
+    ("Calculate 27 multiplied by 54.", ("1459", "1456", "1463", "1458"), 3),
+    ("What is 3652 divided by 44?", ("81", "88", "83", "84"), 2),
+    ("What is 29 percent of 61?", ("22.69", "17.69", "18.69", "15.690000000000001"), 1),
+    ("What is 78 + 58?", ("136", "146", "126", "156"), 0),
+    ("What is 99 minus 95?", ("5", "2", "9", "4"), 3),
+    ("Calculate 112 multiplied by 33.", ("3694", "3701", "3696", "3697"), 2),
+    ("What is 7998 divided by 129?", ("67", "62", "63", "60"), 1),
+    ("What is 8 percent of 146?", ("11.68", "21.68", "1.6799999999999997", "31.68"), 0),
+    ("What is 26 + 37?", ("64", "61", "68", "63"), 3),
+    ("What is 109 minus 43?", ("64", "71", "66", "67"), 2),
+    ("Calculate 60 multiplied by 12.", ("725", "720", "721", "718"), 1),
+    ("What is 3157 divided by 77?", ("41", "51", "31", "61"), 0),
+    ("What is 70 percent of 94?", ("66.8", "63.8", "70.8", "65.8"), 3),
+    ("What is 111 + 16?", ("125", "132", "127", "128"), 2),
+    ("What is 173 minus 128?", ("50", "45", "46", "43"), 1),
+    ("Calculate 145 multiplied by 74.", ("10730", "10740", "10720", "10750"), 0),
+    ("What is 500 divided by 25?", ("21", "18", "25", "20"), 3),
+    ("What is 49 percent of 42?", ("18.58", "25.58", "20.58", "21.58"), 2),
+    ("What is 59 + 78?", ("142", "137", "138", "135"), 1),
+    ("What is 100 minus 76?", ("24", "34", "14", "44"), 0),
+    ("Calculate 93 multiplied by 53.", ("4930", "4927", "4934", "4929"), 3),
+    ("What is 9020 divided by 110?", ("80", "87", "82", "83"), 2),
+    ("What is 28 percent of 127?", ("40.56", "35.56", "36.56", "33.56"), 1),
+    ("What is 144 + 57?", ("201", "211", "191", "221"), 0),
+    ("What is 27 minus 24?", ("4", "1", "8", "3"), 3),
+    ("Calculate 41 multiplied by 32.", ("1310", "1317", "1312", "1313"), 2),
+    ("What is 3538 divided by 58?", ("66", "61", "62", "59"), 1),
+    ("What is 7 percent of 75?", ("5.25", "15.25", "0", "25.25"), 0),
+    ("What is 92 + 36?", ("129", "126", "133", "128"), 3),
+    ("What is 174 minus 109?", ("63", "70", "65", "66"), 2),
+    ("Calculate 126 multiplied by 11.", ("1391", "1386", "1387", "1384"), 1),
+    ("What is 5720 divided by 143?", ("40", "50", "30", "60"), 0),
+    ("What is 69 percent of 23?", ("16.869999999999997", "13.87", "20.869999999999997", "15.87"), 3),
+    ("What is 40 + 15?", ("53", "60", "55", "56"), 2),
+    ("What is 101 minus 57?", ("49", "44", "45", "42"), 1),
+    ("Calculate 74 multiplied by 73.", ("5402", "5412", "5392", "5422"), 0),
+    ("What is 1729 divided by 91?", ("20", "17", "24", "19"), 3),
+    ("What is 48 percent of 108?", ("49.84", "56.84", "51.84", "52.84"), 2),
+    ("What is 125 + 77?", ("207", "202", "203", "200"), 1),
+    ("What is 165 minus 142?", ("23", "33", "13", "43"), 0),
+    ("Calculate 22 multiplied by 52.", ("1145", "1142", "1149", "1144"), 3),
+    ("What is 3159 divided by 39?", ("79", "86", "81", "82"), 2),
+    ("What is 27 percent of 56?", ("20.119999999999997", "15.12", "16.119999999999997", "13.12"), 1),
+    ("What is 73 + 56?", ("129", "139", "119", "149"), 0),
+    ("What is 175 minus 90?", ("86", "83", "90", "85"), 3),
+    ("Calculate 107 multiplied by 31.", ("3315", "3322", "3317", "3318"), 2),
+    ("What is 7440 divided by 124?", ("65", "60", "61", "58"), 1),
+    ("What is 6 percent of 141?", ("8.46", "18.46", "0", "28.46"), 0),
+    ("What is 21 + 35?", ("57", "54", "61", "56"), 3),
+    ("What is 102 minus 38?", ("62", "69", "64", "65"), 2),
+    ("Calculate 55 multiplied by 10.", ("555", "550", "551", "548"), 1),
+    ("What is 2808 divided by 72?", ("39", "49", "29", "59"), 0),
+    ("What is 68 percent of 89?", ("61.52", "58.52", "65.52000000000001", "60.52"), 3),
+    ("What is 106 + 14?", ("118", "125", "120", "121"), 2),
+    ("What is 166 minus 123?", ("48", "43", "44", "41"), 1),
+    ("Calculate 140 multiplied by 72.", ("10080", "10090", "10070", "10100"), 0),
+    ("What is 360 divided by 20?", ("19", "16", "23", "18"), 3),
+    ("What is 47 percent of 37?", ("15.39", "22.39", "17.39", "18.39"), 2),
+    ("What is 54 + 76?", ("135", "130", "131", "128"), 1),
+    ("What is 93 minus 71?", ("22", "32", "12", "42"), 0),
+    ("Calculate 88 multiplied by 51.", ("4489", "4486", "4493", "4488"), 3),
+    ("What is 8400 divided by 105?", ("78", "85", "80", "81"), 2),
+    ("What is 26 percent of 122?", ("36.72", "31.72", "32.72", "29.72"), 1),
+    ("What is 139 + 55?", ("194", "204", "184", "214"), 0),
+    ("What is 103 minus 19?", ("85", "82", "89", "84"), 3),
+    ("Calculate 36 multiplied by 30.", ("1078", "1085", "1080", "1081"), 2),
+    ("What is 3127 divided by 53?", ("64", "59", "60", "57"), 1),
+    ("What is 5 percent of 70?", ("3.5", "13.5", "0", "23.5"), 0),
+    ("What is 87 + 34?", ("122", "119", "126", "121"), 3),
+    ("What is 167 minus 104?", ("61", "68", "63", "64"), 2),
+    ("Calculate 121 multiplied by 9.", ("1094", "1089", "1090", "1087"), 1),
+    ("What is 5244 divided by 138?", ("38", "48", "28", "58"), 0),
+    ("What is 67 percent of 18?", ("13.06", "10.06", "17.060000000000002", "12.06"), 3),
+    ("What is 35 + 13?", ("46", "53", "48", "49"), 2),
+    ("What is 94 minus 52?", ("47", "42", "43", "40"), 1),
+    ("Calculate 69 multiplied by 71.", ("4899", "4909", "4889", "4919"), 0),
+    ("What is 1462 divided by 86?", ("18", "15", "22", "17"), 3),
+    ("What is 46 percent of 103?", ("45.38", "52.38", "47.38", "48.38"), 2),
+    ("What is 120 + 75?", ("200", "195", "196", "193"), 1),
+    ("What is 158 minus 137?", ("21", "31", "11", "41"), 0),
+    ("Calculate 17 multiplied by 50.", ("851", "848", "855", "850"), 3),
+    ("What is 2686 divided by 34?", ("77", "84", "79", "80"), 2),
+    ("What is 25 percent of 51?", ("17.75", "12.75", "13.75", "10.75"), 1),
+    ("What is 68 + 54?", ("122", "132", "112", "142"), 0),
+    ("What is 168 minus 85?", ("84", "81", "88", "83"), 3),
+    ("Calculate 102 multiplied by 29.", ("2956", "2963", "2958", "2959"), 2),
+    ("What is 6902 divided by 119?", ("63", "58", "59", "56"), 1),
+    ("What is 4 percent of 136?", ("5.44", "15.440000000000001", "0", "25.44"), 0),
+    ("What is 16 + 33?", ("50", "47", "54", "49"), 3),
+    ("What is 95 minus 33?", ("60", "67", "62", "63"), 2),
+    ("Calculate 50 multiplied by 8.", ("405", "400", "401", "398"), 1),
+    ("What is 2479 divided by 67?", ("37", "47", "27", "57"), 0),
+    ("What is 66 percent of 84?", ("56.44", "53.44", "60.44", "55.44"), 3),
+    ("What is 101 + 12?", ("111", "118", "113", "114"), 2),
+    ("What is 159 minus 118?", ("46", "41", "42", "39"), 1),
+    ("Calculate 135 multiplied by 70.", ("9450", "9460", "9440", "9470"), 0),
+    ("What is 240 divided by 15?", ("17", "14", "21", "16"), 3),
+    ("What is 45 percent of 32?", ("12.4", "19.4", "14.4", "15.4"), 2),
+    ("What is 49 + 74?", ("128", "123", "124", "121"), 1),
+    ("What is 86 minus 66?", ("20", "30", "10", "40"), 0),
+    ("Calculate 83 multiplied by 49.", ("4068", "4065", "4072", "4067"), 3),
+    ("What is 7800 divided by 100?", ("76", "83", "78", "79"), 2),
+    ("What is 24 percent of 117?", ("33.08", "28.08", "29.08", "26.08"), 1),
+    ("What is 134 + 53?", ("187", "197", "177", "207"), 0),
+    ("What is 96 minus 14?", ("83", "80", "87", "82"), 3),
+    ("Calculate 31 multiplied by 28.", ("866", "873", "868", "869"), 2),
+    ("What is 2736 divided by 48?", ("62", "57", "58", "55"), 1),
+    ("What is 3 percent of 65?", ("1.95", "11.95", "0", "21.95"), 0),
+    ("What is 82 + 32?", ("115", "112", "119", "114"), 3),
+    ("What is 160 minus 99?", ("59", "66", "61", "62"), 2),
+    ("Calculate 116 multiplied by 7.", ("817", "812", "813", "810"), 1),
+    ("What is 4788 divided by 133?", ("36", "46", "26", "56"), 0),
+    ("What is 65 percent of 13?", ("9.45", "6.449999999999999", "13.45", "8.45"), 3),
+    ("What is 30 + 11?", ("39", "46", "41", "42"), 2),
+    ("What is 87 minus 47?", ("45", "40", "41", "38"), 1),
+    ("Calculate 64 multiplied by 69.", ("4416", "4426", "4406", "4436"), 0),
+    ("What is 1215 divided by 81?", ("16", "13", "20", "15"), 3),
+    ("What is 44 percent of 98?", ("41.12", "48.12", "43.12", "44.12"), 2),
+    ("What is 115 + 73?", ("193", "188", "189", "186"), 1),
+    ("What is 151 minus 132?", ("19", "29", "9", "39"), 0),
+    ("Calculate 12 multiplied by 48.", ("577", "574", "581", "576"), 3),
+    ("What is 2233 divided by 29?", ("75", "82", "77", "78"), 2),
+    ("What is 23 percent of 46?", ("15.58", "10.58", "11.58", "8.58"), 1),
+    ("What is 63 + 52?", ("115", "125", "105", "135"), 0),
+    ("What is 161 minus 80?", ("82", "79", "86", "81"), 3),
+    ("Calculate 97 multiplied by 27.", ("2617", "2624", "2619", "2620"), 2),
+    ("What is 6384 divided by 114?", ("61", "56", "57", "54"), 1),
+    ("What is 85 percent of 131?", ("111.35", "121.35", "101.35", "131.35"), 0),
+    ("What is 11 + 31?", ("43", "40", "47", "42"), 3),
+    ("What is 88 minus 28?", ("58", "65", "60", "61"), 2),
+    ("Calculate 45 multiplied by 6.", ("275", "270", "271", "268"), 1),
+    ("What is 2170 divided by 62?", ("35", "45", "25", "55"), 0),
+    ("What is 64 percent of 79?", ("51.56", "48.56", "55.56", "50.56"), 3),
+    ("What is 96 + 10?", ("104", "111", "106", "107"), 2),
+    ("What is 152 minus 113?", ("44", "39", "40", "37"), 1),
+    ("Calculate 130 multiplied by 68.", ("8840", "8850", "8830", "8860"), 0),
+    ("What is 2058 divided by 147?", ("15", "12", "19", "14"), 3),
+    ("What is 43 percent of 27?", ("9.61", "16.61", "11.61", "12.61"), 2),
+    ("What is 44 + 72?", ("121", "116", "117", "114"), 1),
+    ("What is 79 minus 61?", ("18", "28", "8", "38"), 0),
+    ("Calculate 78 multiplied by 47.", ("3667", "3664", "3671", "3666"), 3),
+    ("What is 7220 divided by 95?", ("74", "81", "76", "77"), 2),
+    ("What is 22 percent of 112?", ("29.64", "24.64", "25.64", "22.64"), 1),
+    ("What is 129 + 51?", ("180", "190", "170", "200"), 0),
+    ("What is 226 minus 146?", ("81", "78", "85", "80"), 3),
+    ("Calculate 26 multiplied by 26.", ("674", "681", "676", "677"), 2),
+    ("What is 2365 divided by 43?", ("60", "55", "56", "53"), 1),
+    ("What is 84 percent of 60?", ("50.4", "60.4", "40.4", "70.4"), 0),
+    ("What is 77 + 30?", ("108", "105", "112", "107"), 3),
+    ("What is 153 minus 94?", ("57", "64", "59", "60"), 2),
+    ("Calculate 111 multiplied by 5.", ("560", "555", "556", "553"), 1),
+    ("What is 4352 divided by 128?", ("34", "44", "24", "54"), 0),
+    ("What is 63 percent of 145?", ("92.35", "89.35", "96.35", "91.35"), 3),
+    ("What is 25 + 9?", ("32", "39", "34", "35"), 2),
+    ("What is 80 minus 42?", ("43", "38", "39", "36"), 1),
+    ("Calculate 59 multiplied by 67.", ("3953", "3963", "3943", "3973"), 0),
+    ("What is 988 divided by 76?", ("14", "11", "18", "13"), 3),
+    ("What is 42 percent of 93?", ("37.06", "44.06", "39.06", "40.06"), 2),
+    ("What is 110 + 71?", ("186", "181", "182", "179"), 1),
+    ("What is 144 minus 127?", ("17", "27", "7", "37"), 0),
+    ("Calculate 144 multiplied by 46.", ("6625", "6622", "6629", "6624"), 3),
+    ("What is 1800 divided by 24?", ("73", "80", "75", "76"), 2),
+    ("What is 21 percent of 41?", ("13.61", "8.61", "9.61", "6.609999999999999"), 1),
+    ("What is 58 + 50?", ("108", "118", "98", "128"), 0),
+    ("What is 154 minus 75?", ("80", "77", "84", "79"), 3),
+    ("Calculate 92 multiplied by 25.", ("2298", "2305", "2300", "2301"), 2),
+    ("What is 5886 divided by 109?", ("59", "54", "55", "52"), 1),
+    ("What is 83 percent of 126?", ("104.58", "114.58", "94.58", "124.58"), 0),
+    ("What is 143 + 29?", ("173", "170", "177", "172"), 3),
+    ("What is 81 minus 23?", ("56", "63", "58", "59"), 2),
+    ("Calculate 40 multiplied by 4.", ("165", "160", "161", "158"), 1),
+    ("What is 1881 divided by 57?", ("33", "43", "23", "53"), 0),
+    ("What is 62 percent of 74?", ("46.88", "43.88", "50.88", "45.88"), 3),
+    ("What is 91 + 8?", ("97", "104", "99", "100"), 2),
+    ("What is 145 minus 108?", ("42", "37", "38", "35"), 1),
+    ("Calculate 125 multiplied by 66.", ("8250", "8260", "8240", "8270"), 0),
+    ("What is 1704 divided by 142?", ("13", "10", "17", "12"), 3),
+    ("What is 41 percent of 22?", ("7.02", "14.02", "9.02", "10.02"), 2),
+    ("What is 39 + 70?", ("114", "109", "110", "107"), 1),
+    ("What is 72 minus 56?", ("16", "26", "6", "36"), 0),
+    ("Calculate 73 multiplied by 45.", ("3286", "3283", "3290", "3285"), 3),
+    ("What is 6660 divided by 90?", ("72", "79", "74", "75"), 2),
+    ("What is 20 percent of 107?", ("26.4", "21.4", "22.4", "19.4"), 1),
+    ("What is 124 + 49?", ("173", "183", "163", "193"), 0),
+    ("What is 219 minus 141?", ("79", "76", "83", "78"), 3),
+    ("Calculate 21 multiplied by 24.", ("502", "509", "504", "505"), 2),
+    ("What is 2014 divided by 38?", ("58", "53", "54", "51"), 1),
+    ("What is 82 percent of 55?", ("45.1", "55.1", "35.1", "65.1"), 0),
+    ("What is 72 + 28?", ("101", "98", "105", "100"), 3),
+    ("What is 146 minus 89?", ("55", "62", "57", "58"), 2),
+    ("Calculate 106 multiplied by 3.", ("323", "318", "319", "316"), 1),
+    ("What is 3936 divided by 123?", ("32", "42", "22", "52"), 0),
+    ("What is 61 percent of 140?", ("86.4", "83.4", "90.4", "85.4"), 3),
+    ("What is 20 + 7?", ("25", "32", "27", "28"), 2),
+    ("What is 73 minus 37?", ("41", "36", "37", "34"), 1),
+    ("Calculate 54 multiplied by 65.", ("3510", "3520", "3500", "3530"), 0),
+    ("What is 781 divided by 71?", ("12", "9", "16", "11"), 3),
+    ("What is 40 percent of 88?", ("33.2", "40.2", "35.2", "36.2"), 2),
+    ("What is 105 + 69?", ("179", "174", "175", "172"), 1),
+    ("What is 137 minus 122?", ("15", "25", "5", "35"), 0),
+    ("Calculate 139 multiplied by 44.", ("6117", "6114", "6121", "6116"), 3),
+    ("What is 1387 divided by 19?", ("71", "78", "73", "74"), 2),
+    ("What is 19 percent of 36?", ("11.84", "6.84", "7.84", "4.84"), 1),
+    ("What is 53 + 48?", ("101", "111", "91", "121"), 0),
+    ("What is 147 minus 70?", ("78", "75", "82", "77"), 3),
+    ("Calculate 87 multiplied by 23.", ("1999", "2006", "2001", "2002"), 2),
+    ("What is 5408 divided by 104?", ("57", "52", "53", "50"), 1),
+    ("What is 81 percent of 121?", ("98.01", "108.01", "88.01", "118.01"), 0),
+    ("What is 138 + 27?", ("166", "163", "170", "165"), 3),
+    ("What is 74 minus 18?", ("54", "61", "56", "57"), 2),
+    ("Calculate 35 multiplied by 85.", ("2980", "2975", "2976", "2973"), 1),
+    ("What is 1612 divided by 52?", ("31", "41", "21", "51"), 0),
+    ("What is 60 percent of 69?", ("42.4", "39.4", "46.4", "41.4"), 3),
+    ("What is 86 + 6?", ("90", "97", "92", "93"), 2),
+    ("What is 138 minus 103?", ("40", "35", "36", "33"), 1),
+    ("Calculate 120 multiplied by 64.", ("7680", "7690", "7670", "7700"), 0),
+    ("What is 1370 divided by 137?", ("11", "8", "15", "10"), 3),
+    ("What is 39 percent of 17?", ("4.63", "11.629999999999999", "6.63", "7.63"), 2),
+    ("What is 34 + 68?", ("107", "102", "103", "100"), 1),
+    ("What is 65 minus 51?", ("14", "24", "4", "34"), 0),
+    ("Calculate 68 multiplied by 43.", ("2925", "2922", "2929", "2924"), 3),
+    ("What is 6120 divided by 85?", ("70", "77", "72", "73"), 2),
+    ("What is 18 percent of 102?", ("23.36", "18.36", "19.36", "16.36"), 1),
+    ("What is 119 + 47?", ("166", "176", "156", "186"), 0),
+    ("What is 212 minus 136?", ("77", "74", "81", "76"), 3),
+    ("Calculate 16 multiplied by 22.", ("350", "357", "352", "353"), 2),
+    ("What is 1683 divided by 33?", ("56", "51", "52", "49"), 1),
+    ("What is 80 percent of 50?", ("40", "50", "30", "60"), 0),
+    ("What is 67 + 26?", ("94", "91", "98", "93"), 3),
+    ("What is 139 minus 84?", ("53", "60", "55", "56"), 2),
+    ("Calculate 101 multiplied by 84.", ("8489", "8484", "8485", "8482"), 1),
+    ("What is 3540 divided by 118?", ("30", "40", "20", "50"), 0),
+    ("What is 59 percent of 135?", ("80.65", "77.65", "84.65", "79.65"), 3),
+    ("What is 15 + 5?", ("18", "25", "20", "21"), 2),
+    ("What is 66 minus 32?", ("39", "34", "35", "32"), 1),
+    ("Calculate 49 multiplied by 63.", ("3087", "3097", "3077", "3107"), 0),
+    ("What is 594 divided by 66?", ("10", "7", "14", "9"), 3),
+    ("What is 38 percent of 83?", ("29.54", "36.54", "31.54", "32.54"), 2),
+    ("What is 100 + 67?", ("172", "167", "168", "165"), 1),
+    ("What is 130 minus 117?", ("13", "23", "3", "33"), 0),
+    ("Calculate 134 multiplied by 42.", ("5629", "5626", "5633", "5628"), 3),
+    ("What is 994 divided by 14?", ("69", "76", "71", "72"), 2),
+    ("What is 17 percent of 31?", ("10.27", "5.27", "6.27", "3.2699999999999996"), 1),
+    ("What is 48 + 46?", ("94", "104", "84", "114"), 0),
+    ("What is 140 minus 65?", ("76", "73", "80", "75"), 3),
+    ("Calculate 82 multiplied by 21.", ("1720", "1727", "1722", "1723"), 2),
+    ("What is 4950 divided by 99?", ("55", "50", "51", "48"), 1),
+    ("What is 79 percent of 116?", ("91.64", "101.64", "81.64", "111.64"), 0),
+    ("What is 133 + 25?", ("159", "156", "163", "158"), 3),
+    ("What is 67 minus 13?", ("52", "59", "54", "55"), 2),
+    ("Calculate 30 multiplied by 83.", ("2495", "2490", "2491", "2488"), 1),
+    ("What is 1363 divided by 47?", ("29", "39", "19", "49"), 0),
+    ("What is 58 percent of 64?", ("38.12", "35.12", "42.12", "37.12"), 3),
+    ("What is 81 + 4?", ("83", "90", "85", "86"), 2),
+    ("What is 131 minus 98?", ("38", "33", "34", "31"), 1),
+    ("Calculate 115 multiplied by 62.", ("7130", "7140", "7120", "7150"), 0),
+    ("What is 1056 divided by 132?", ("9", "6", "13", "8"), 3),
+    ("What is 37 percent of 12?", ("2.4400000000000004", "9.440000000000001", "4.44", "5.44"), 2),
+    ("What is 29 + 66?", ("100", "95", "96", "93"), 1),
+    ("What is 58 minus 46?", ("12", "22", "2", "32"), 0),
+    ("Calculate 63 multiplied by 41.", ("2584", "2581", "2588", "2583"), 3),
+    ("What is 5600 divided by 80?", ("68", "75", "70", "71"), 2),
+    ("What is 16 percent of 97?", ("20.52", "15.52", "16.52", "13.52"), 1),
+    ("What is 114 + 45?", ("159", "169", "149", "179"), 0),
+    ("What is 205 minus 131?", ("75", "72", "79", "74"), 3),
+    ("Calculate 11 multiplied by 20.", ("218", "225", "220", "221"), 2),
+    ("What is 1372 divided by 28?", ("54", "49", "50", "47"), 1),
+    ("What is 78 percent of 45?", ("35.1", "45.1", "25.1", "55.1"), 0),
+    ("What is 62 + 24?", ("87", "84", "91", "86"), 3),
+    ("What is 132 minus 79?", ("51", "58", "53", "54"), 2),
+    ("Calculate 96 multiplied by 82.", ("7877", "7872", "7873", "7870"), 1),
+    ("What is 3164 divided by 113?", ("28", "38", "18", "48"), 0),
+    ("What is 57 percent of 130?", ("75.1", "72.1", "79.1", "74.1"), 3),
+    ("What is 147 + 3?", ("148", "155", "150", "151"), 2),
+    ("What is 59 minus 27?", ("37", "32", "33", "30"), 1),
+    ("Calculate 44 multiplied by 61.", ("2684", "2694", "2674", "2704"), 0),
+    ("What is 427 divided by 61?", ("8", "5", "12", "7"), 3),
+    ("What is 36 percent of 78?", ("26.08", "33.08", "28.08", "29.08"), 2),
+    ("What is 95 + 65?", ("165", "160", "161", "158"), 1),
+    ("What is 123 minus 112?", ("11", "21", "1", "31"), 0),
+    ("Calculate 129 multiplied by 40.", ("5161", "5158", "5165", "5160"), 3),
+    ("What is 10074 divided by 146?", ("67", "74", "69", "70"), 2),
+    ("What is 15 percent of 26?", ("8.9", "3.9", "4.9", "1.9"), 1),
+    ("What is 43 + 44?", ("87", "97", "77", "107"), 0),
+    ("What is 133 minus 60?", ("74", "71", "78", "73"), 3),
+    ("Calculate 77 multiplied by 19.", ("1461", "1468", "1463", "1464"), 2),
+    ("What is 4512 divided by 94?", ("53", "48", "49", "46"), 1),
+    ("What is 77 percent of 111?", ("85.47", "95.47", "75.47", "105.47"), 0),
+    ("What is 128 + 23?", ("152", "149", "156", "151"), 3),
+    ("What is 197 minus 145?", ("50", "57", "52", "53"), 2),
+    ("Calculate 25 multiplied by 81.", ("2030", "2025", "2026", "2023"), 1),
+    ("What is 1134 divided by 42?", ("27", "37", "17", "47"), 0),
+    ("What is 56 percent of 59?", ("34.04", "31.04", "38.04", "33.04"), 3),
+    ("What is 76 + 85?", ("159", "166", "161", "162"), 2),
+    ("What is 124 minus 93?", ("36", "31", "32", "29"), 1),
+    ("Calculate 110 multiplied by 60.", ("6600", "6610", "6590", "6620"), 0),
+    ("What is 762 divided by 127?", ("7", "4", "11", "6"), 3),
+    ("What is 35 percent of 144?", ("48.4", "55.4", "50.4", "51.4"), 2),
+    ("What is 24 + 64?", ("93", "88", "89", "86"), 1),
+    ("What is 51 minus 41?", ("10", "20", "0", "30"), 0),
+    ("Calculate 58 multiplied by 39.", ("2263", "2260", "2267", "2262"), 3),
+    ("What is 5100 divided by 75?", ("66", "73", "68", "69"), 2),
+    ("What is 14 percent of 92?", ("17.880000000000003", "12.88", "13.88", "10.88"), 1),
+    ("What is 109 + 43?", ("152", "162", "142", "172"), 0),
+    ("What is 198 minus 126?", ("73", "70", "77", "72"), 3),
+    ("Calculate 143 multiplied by 18.", ("2572", "2579", "2574", "2575"), 2),
+    ("What is 1081 divided by 23?", ("52", "47", "48", "45"), 1),
+    ("What is 76 percent of 40?", ("30.4", "40.4", "20.4", "50.4"), 0),
+    ("What is 57 + 22?", ("80", "77", "84", "79"), 3),
+    ("What is 125 minus 74?", ("49", "56", "51", "52"), 2),
+    ("Calculate 91 multiplied by 80.", ("7285", "7280", "7281", "7278"), 1),
+    ("What is 2808 divided by 108?", ("26", "36", "16", "46"), 0),
+    ("What is 55 percent of 125?", ("69.75", "66.75", "73.75", "68.75"), 3),
+    ("What is 142 + 84?", ("224", "231", "226", "227"), 2),
+    ("What is 52 minus 22?", ("35", "30", "31", "28"), 1),
+    ("Calculate 39 multiplied by 59.", ("2301", "2311", "2291", "2321"), 0),
+    ("What is 280 divided by 56?", ("6", "3", "10", "5"), 3),
+    ("What is 34 percent of 73?", ("22.82", "29.82", "24.82", "25.82"), 2),
+    ("What is 90 + 63?", ("158", "153", "154", "151"), 1),
+    ("What is 116 minus 107?", ("9", "19", "0", "29"), 0),
+    ("Calculate 124 multiplied by 38.", ("4713", "4710", "4717", "4712"), 3),
+    ("What is 9447 divided by 141?", ("65", "72", "67", "68"), 2),
+    ("What is 13 percent of 21?", ("7.73", "2.73", "3.73", "0.73"), 1),
+    ("What is 38 + 42?", ("80", "90", "70", "100"), 0),
+    ("What is 126 minus 55?", ("72", "69", "76", "71"), 3),
+    ("Calculate 72 multiplied by 17.", ("1222", "1229", "1224", "1225"), 2),
+    ("What is 4094 divided by 89?", ("51", "46", "47", "44"), 1),
+    ("What is 75 percent of 106?", ("79.5", "89.5", "69.5", "99.5"), 0),
+    ("What is 123 + 21?", ("145", "142", "149", "144"), 3),
+    ("What is 190 minus 140?", ("48", "55", "50", "51"), 2),
+    ("Calculate 20 multiplied by 79.", ("1585", "1580", "1581", "1578"), 1),
+    ("What is 925 divided by 37?", ("25", "35", "15", "45"), 0),
+    ("What is 54 percent of 54?", ("30.16", "27.16", "34.16", "29.16"), 3),
+    ("What is 71 + 83?", ("152", "159", "154", "155"), 2),
+    ("What is 117 minus 88?", ("34", "29", "30", "27"), 1),
+    ("Calculate 105 multiplied by 58.", ("6090", "6100", "6080", "6110"), 0),
+    ("What is 488 divided by 122?", ("5", "2", "9", "4"), 3),
+    ("What is 33 percent of 139?", ("43.87", "50.87", "45.87", "46.87"), 2),
+    ("What is 19 + 62?", ("86", "81", "82", "79"), 1),
+    ("What is 44 minus 36?", ("8", "18", "0", "28"), 0),
+    ("Calculate 53 multiplied by 37.", ("1962", "1959", "1966", "1961"), 3),
+    ("What is 4620 divided by 70?", ("64", "71", "66", "67"), 2),
+    ("What is 12 percent of 87?", ("15.44", "10.44", "11.44", "8.44"), 1),
+    ("What is 104 + 41?", ("145", "155", "135", "165"), 0),
+    ("What is 191 minus 121?", ("71", "68", "75", "70"), 3),
+    ("Calculate 138 multiplied by 16.", ("2206", "2213", "2208", "2209"), 2),
+    ("What is 810 divided by 18?", ("50", "45", "46", "43"), 1),
+    ("What is 74 percent of 35?", ("25.9", "35.9", "15.899999999999999", "45.9"), 0),
+    ("What is 52 + 20?", ("73", "70", "77", "72"), 3),
+    ("What is 118 minus 69?", ("47", "54", "49", "50"), 2),
+    ("Calculate 86 multiplied by 78.", ("6713", "6708", "6709", "6706"), 1),
+    ("What is 2472 divided by 103?", ("24", "34", "14", "44"), 0),
+    ("What is 53 percent of 120?", ("64.6", "61.6", "68.6", "63.6"), 3),
+    ("What is 137 + 82?", ("217", "224", "219", "220"), 2),
+    ("What is 45 minus 17?", ("33", "28", "29", "26"), 1),
+    ("Calculate 34 multiplied by 57.", ("1938", "1948", "1928", "1958"), 0),
+    ("What is 153 divided by 51?", ("4", "1", "8", "3"), 3),
+    ("What is 32 percent of 68?", ("19.76", "26.76", "21.76", "22.76"), 2),
+    ("What is 85 + 61?", ("151", "146", "147", "144"), 1),
+    ("What is 109 minus 102?", ("7", "17", "0", "27"), 0),
+    ("Calculate 119 multiplied by 36.", ("4285", "4282", "4289", "4284"), 3),
+    ("What is 8840 divided by 136?", ("63", "70", "65", "66"), 2),
+    ("What is 11 percent of 16?", ("6.76", "1.76", "2.76", "-0.24"), 1),
+    ("What is 33 + 40?", ("73", "83", "63", "93"), 0),
+    ("What is 119 minus 50?", ("70", "67", "74", "69"), 3),
+    ("Calculate 67 multiplied by 15.", ("1003", "1010", "1005", "1006"), 2),
+    ("What is 3696 divided by 84?", ("49", "44", "45", "42"), 1),
+    ("What is 73 percent of 101?", ("73.73", "83.73", "63.730000000000004", "93.73"), 0),
+    ("What is 118 + 19?", ("138", "135", "142", "137"), 3),
+    ("What is 183 minus 135?", ("46", "53", "48", "49"), 2),
+    ("Calculate 15 multiplied by 77.", ("1160", "1155", "1156", "1153"), 1),
+    ("What is 736 divided by 32?", ("23", "33", "13", "43"), 0),
+    ("What is 52 percent of 49?", ("26.48", "23.48", "30.48", "25.48"), 3),
+    ("What is 66 + 81?", ("145", "152", "147", "148"), 2),
+    ("What is 110 minus 83?", ("32", "27", "28", "25"), 1),
+    ("Calculate 100 multiplied by 56.", ("5600", "5610", "5590", "5620"), 0),
+    ("What is 9945 divided by 117?", ("86", "83", "90", "85"), 3),
+    ("What is 31 percent of 134?", ("39.54", "46.54", "41.54", "42.54"), 2),
+    ("What is 14 + 60?", ("79", "74", "75", "72"), 1),
+    ("What is 37 minus 31?", ("6", "16", "0", "26"), 0),
+    ("Calculate 48 multiplied by 35.", ("1681", "1678", "1685", "1680"), 3),
+    ("What is 4160 divided by 65?", ("62", "69", "64", "65"), 2),
+    ("What is 10 percent of 82?", ("13.2", "8.2", "9.2", "6.199999999999999"), 1),
+    ("What is 99 + 39?", ("138", "148", "128", "158"), 0),
+    ("What is 184 minus 116?", ("69", "66", "73", "68"), 3),
+    ("Calculate 133 multiplied by 14.", ("1860", "1867", "1862", "1863"), 2),
+    ("What is 559 divided by 13?", ("48", "43", "44", "41"), 1),
+    ("What is 72 percent of 30?", ("21.6", "31.6", "11.600000000000001", "41.6"), 0),
+    ("What is 47 + 18?", ("66", "63", "70", "65"), 3),
+    ("What is 111 minus 64?", ("45", "52", "47", "48"), 2),
+    ("Calculate 81 multiplied by 76.", ("6161", "6156", "6157", "6154"), 1),
+    ("What is 2156 divided by 98?", ("22", "32", "12", "42"), 0),
+    ("What is 51 percent of 115?", ("59.65", "56.65", "63.65", "58.65"), 3),
+    ("What is 132 + 80?", ("210", "217", "212", "213"), 2),
+    ("What is 38 minus 12?", ("31", "26", "27", "24"), 1),
+    ("Calculate 29 multiplied by 55.", ("1595", "1605", "1585", "1615"), 0),
+    ("What is 3864 divided by 46?", ("85", "82", "89", "84"), 3),
+    ("What is 30 percent of 63?", ("16.9", "23.9", "18.9", "19.9"), 2),
+    ("What is 80 + 59?", ("144", "139", "140", "137"), 1),
+    ("What is 102 minus 97?", ("5", "15", "0", "25"), 0),
+    ("Calculate 114 multiplied by 34.", ("3877", "3874", "3881", "3876"), 3),
+    ("What is 8253 divided by 131?", ("61", "68", "63", "64"), 2),
+    ("What is 9 percent of 11?", ("5.99", "0.99", "1.99", "-1.01"), 1),
+    ("What is 28 + 38?", ("66", "76", "56", "86"), 0),
+    ("What is 112 minus 45?", ("68", "65", "72", "67"), 3),
+    ("Calculate 62 multiplied by 13.", ("804", "811", "806", "807"), 2),
+    ("What is 3318 divided by 79?", ("47", "42", "43", "40"), 1),
+    ("What is 71 percent of 96?", ("68.16", "78.16", "58.16", "88.16"), 0),
+    ("What is 113 + 17?", ("131", "128", "135", "130"), 3),
+    ("What is 176 minus 130?", ("44", "51", "46", "47"), 2),
+    ("Calculate 147 multiplied by 75.", ("11030", "11025", "11026", "11023"), 1),
+    ("What is 567 divided by 27?", ("21", "31", "11", "41"), 0),
+    ("What is 50 percent of 44?", ("23", "20", "27", "22"), 3),
+    ("What is 61 + 79?", ("138", "145", "140", "141"), 2),
+    ("What is 103 minus 78?", ("30", "25", "26", "23"), 1),
+    ("Calculate 95 multiplied by 54.", ("5130", "5140", "5120", "5150"), 0),
+    ("What is 9296 divided by 112?", ("84", "81", "88", "83"), 3),
+    ("What is 29 percent of 129?", ("35.41", "42.41", "37.41", "38.41"), 2),
+    ("What is 146 + 58?", ("209", "204", "205", "202"), 1),
+    ("What is 30 minus 26?", ("4", "14", "0", "24"), 0),
+    ("Calculate 43 multiplied by 33.", ("1420", "1417", "1424", "1419"), 3),
+    ("What is 3720 divided by 60?", ("60", "67", "62", "63"), 2),
+    ("What is 8 percent of 77?", ("11.16", "6.16", "7.16", "4.16"), 1),
+    ("What is 94 + 37?", ("131", "141", "121", "151"), 0),
+    ("What is 177 minus 111?", ("67", "64", "71", "66"), 3),
+    ("Calculate 128 multiplied by 12.", ("1534", "1541", "1536", "1537"), 2),
+    ("What is 5945 divided by 145?", ("46", "41", "42", "39"), 1),
+    ("What is 70 percent of 25?", ("17.5", "27.5", "7.5", "37.5"), 0),
+    ("What is 42 + 16?", ("59", "56", "63", "58"), 3),
+    ("What is 104 minus 59?", ("43", "50", "45", "46"), 2),
+    ("Calculate 76 multiplied by 74.", ("5629", "5624", "5625", "5622"), 1),
+    ("What is 1860 divided by 93?", ("20", "30", "10", "40"), 0),
+    ("What is 49 percent of 110?", ("54.9", "51.9", "58.9", "53.9"), 3),
+    ("What is 127 + 78?", ("203", "210", "205", "206"), 2),
+    ("What is 168 minus 144?", ("29", "24", "25", "22"), 1),
+    ("Calculate 24 multiplied by 53.", ("1272", "1282", "1262", "1292"), 0),
+    ("What is 3362 divided by 41?", ("83", "80", "87", "82"), 3),
+    ("What is 28 percent of 58?", ("14.239999999999998", "21.24", "16.24", "17.24"), 2),
+    ("What is 75 + 57?", ("137", "132", "133", "130"), 1),
+    ("What is 95 minus 92?", ("3", "13", "0", "23"), 0),
+    ("Calculate 109 multiplied by 32.", ("3489", "3486", "3493", "3488"), 3),
+    ("What is 7686 divided by 126?", ("59", "66", "61", "62"), 2),
+    ("What is 7 percent of 143?", ("15.01", "10.01", "11.01", "8.01"), 1),
+    ("What is 23 + 36?", ("59", "69", "49", "79"), 0),
+)
+
+def get_questions(limit=20):
+    import random
+    pool=list(QUESTIONS_EN)
+    random.shuffle(pool)
+    return pool[:max(1,min(100,int(limit)))]
+
+def validate_question_bank():
+    return [(i,"invalid") for i,(question,options,answer) in enumerate(QUESTIONS_EN) if not question or len(options)!=4 or len(set(options))!=4 or answer not in range(4)]
+
+TRIVIA = QUESTIONS
+
+
+# ===== INLINE: game_center.py =====
+"""Lightweight, safe mini-games with persistent leaderboards."""
+import random
+import secrets
+import discord
+from discord import app_commands
+
+DDL="""
+CREATE TABLE IF NOT EXISTS gc_scores(
+ guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,game TEXT NOT NULL,
+ played INTEGER NOT NULL DEFAULT 0,wins INTEGER NOT NULL DEFAULT 0,points INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(guild_id,user_id,game)
+);
+CREATE TABLE IF NOT EXISTS gc_sessions(
+ token TEXT PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+ game TEXT NOT NULL,payload JSONB NOT NULL,expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gc_score_rank ON gc_scores(guild_id,game,points DESC);
+"""
+
+def register_game_center(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="oyun",description="Mini oyunlar ve oyun sıralaması")
+
+    def score(guild_id,user_id,game,won,points):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO gc_scores(guild_id,user_id,game,played,wins,points) VALUES(%s,%s,%s,1,%s,%s) ON CONFLICT(guild_id,user_id,game) DO UPDATE SET played=gc_scores.played+1,wins=gc_scores.wins+EXCLUDED.wins,points=gc_scores.points+EXCLUDED.points",(guild_id,user_id,game,int(won),points))
+
+    class TriviaView(discord.ui.View):
+        def __init__(self,owner_id,question,options,answer):
+            super().__init__(timeout=45)
+            self.owner_id=owner_id; self.answer=answer; self.done=False
+            for i,label in enumerate(options):
+                button=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,row=i//2)
+                button.callback=self.callback_for(i)
+                self.add_item(button)
+        def callback_for(self,index):
+            async def callback(interaction):
+                if interaction.user.id!=self.owner_id:
+                    return await interaction.response.send_message("Bu soruyu başka biri başlattı.",ephemeral=True)
+                if self.done: return await interaction.response.send_message("Bu tur tamamlandı.",ephemeral=True)
+                self.done=True; won=index==self.answer
+                score(interaction.guild_id,interaction.user.id,"trivia",won,10 if won else 0)
+                for child in self.children: child.disabled=True
+                result="✅ Doğru cevap! 10 puan kazandın." if won else f"❌ Doğru cevap: {self.children[self.answer].label}"
+                await interaction.response.edit_message(content=result,view=self)
+            return callback
+        async def on_timeout(self):
+            for child in self.children: child.disabled=True
+
+    @group.command(name="bilgi",description="Genel kültür ve teknoloji sorusu çöz.")
+    async def trivia(interaction:discord.Interaction):
+        locale=str(interaction.locale).lower().split('-')[0]
+        bank=QUESTIONS_AZ if locale=='az' else QUESTIONS_EN if locale=='en' else TRIVIA
+        q,opts,answer=random.choice(bank)
+        view=TriviaView(interaction.user.id,q,opts,answer)
+        await interaction.response.send_message(f"🧠 **Soru:** {q}\n45 saniye içinde cevapla.",view=view,ephemeral=True)
+
+    @group.command(name="sayi",description="1-100 arasındaki sayıyı tahmin et.")
+    async def number(interaction:discord.Interaction,tahmin:app_commands.Range[int,1,100]):
+        secret=random.randint(1,100)
+        won=tahmin==secret
+        points=20 if won else 0
+        score(interaction.guild_id or 0,interaction.user.id,"number",won,points)
+        if won: msg="🎯 Tam isabet! 20 puan kazandın."
+        elif tahmin<secret: msg="Daha büyük bir sayı dene. Bu tur için puan verilmedi."
+        else: msg="Daha küçük bir sayı dene. Bu tur için puan verilmedi."
+        await interaction.response.send_message(msg,ephemeral=True)
+
+    @group.command(name="tas_kagit_makas",description="Botla taş-kağıt-makas oyna.")
+    async def rps(interaction:discord.Interaction,secim:str):
+        choices={"taş":"taş","tas":"taş","kağıt":"kağıt","kagit":"kağıt","makas":"makas"}
+        user=choices.get(secim.casefold())
+        if not user: return await interaction.response.send_message("Taş, kağıt veya makas yaz.",ephemeral=True)
+        bot=random.choice(["taş","kağıt","makas"])
+        won=user!=bot and (user,bot) in {("taş","makas"),("kağıt","taş"),("makas","kağıt")}
+        draw=user==bot
+        score(interaction.guild_id or 0,interaction.user.id,"rps",won,5 if won else 1 if draw else 0)
+        result="Berabere! 1 puan." if draw else "Kazandın! 5 puan." if won else "Bu turu bot kazandı."
+        await interaction.response.send_message(f"Sen: **{user}** · Bot: **{bot}**\n{result}",ephemeral=True)
+
+    @group.command(name="siralama",description="Oyun puanı sıralamasını göster.")
+    async def leaderboard(interaction:discord.Interaction,oyun_adi:str="trivia"):
+        if oyun_adi not in {"trivia","number","rps"}:
+            return await interaction.response.send_message("Oyun adı trivia, number veya rps olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,points,wins,played FROM gc_scores WHERE guild_id=%s AND game=%s ORDER BY points DESC,wins DESC LIMIT 10",(interaction.guild_id or 0,oyun_adi))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bu oyunda henüz puan yok.",ephemeral=True)
+        lines=[]
+        for i,(uid,pts,wins,played) in enumerate(rows,1):
+            member=interaction.guild.get_member(uid) if interaction.guild else None
+            lines.append(f"**{i}.** {member.display_name if member else uid} — {pts} puan · {wins}/{played} galibiyet")
+        await interaction.response.send_message("🏆 **"+oyun_adi+" sıralaması**\n"+"\n".join(lines))
+
+    @group.command(name="istatistik",description="Oyun istatistiklerini göster.")
+    async def stats(interaction:discord.Interaction,uye:discord.Member=None):
+        target=uye or interaction.user
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT game,played,wins,points FROM gc_scores WHERE guild_id=%s AND user_id=%s ORDER BY points DESC",(interaction.guild_id or 0,target.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz oyun istatistiği yok.",ephemeral=True)
+        embed=discord.Embed(title=f"🎮 {target.display_name} oyun istatistikleri",color=discord.Color.blurple())
+        for game,played,wins,points in rows:
+            embed.add_field(name=game,value=f"{points} puan\n{wins}/{played} galibiyet",inline=True)
+        embed.set_thumbnail(url=target.display_avatar.url)
+        await interaction.response.send_message(embed=embed)
+
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: game_extensions.py =====
+"""Additional mini-games attached to the existing game command group."""
+import random
+import discord
+from discord import app_commands
+
+WORDS=("discord","python","community","friendship","developer","database","calendar","achievement","profile","festival","keyboard","galaxy","rainbow","library","challenge","creative","network","interface","function","variable","algorithm","message","channel","server","member","activity","leaderboard","economy","inventory","collection","bookmark","reminder","schedule","birthday","reaction","suggestion","poll","event","reward","streak")
+RIDDLES=(
+("Kanadı var uçamaz, sayfaları var konuşamaz. Nedir?","kitap"),
+("Ne kadar çok alırsan o kadar büyür. Nedir?","çukur"),
+("Her gün gelir ama asla bugün olmaz. Nedir?","yarın"),
+("Dili vardır konuşmaz, yatağı vardır uyumaz. Nedir?","nehir"),
+("Kırılmadan kullanılamayan şey nedir?","yumurta"),
+("Şehirleri var evleri yok, nehirleri var suyu yok. Nedir?","harita"),
+("Ne kadar kurursa o kadar ıslanır. Nedir?","havlu"),
+("Bir odada dört köşe var, her köşede bir kedi. Kaç kedi?","dört"),
+("Sana ait ama başkaları daha çok kullanır. Nedir?","adın"),
+("Yükselir ama hiç aşağı inmez. Nedir?","yaş"),
+)
+def register_game_extensions(tree,client,db_cursor):
+    group=tree.get_command("oyun")
+    if group is None: raise RuntimeError("oyun komut grubu bulunamadı")
+    @group.command(name="kelime",description="Karışık harflerden kelimeyi bul.")
+    async def word_game(interaction:discord.Interaction):
+        word=random.choice(WORDS)
+        scrambled="".join(random.sample(word,len(word)))
+        if scrambled==word: scrambled=scrambled[1:]+scrambled[0]
+        view=WordAnswerView(interaction.user.id,word)
+        await interaction.response.send_message(f"🔤 Bu harfleri düzelt: **{scrambled.upper()}**",view=view,ephemeral=True)
+    @group.command(name="bilmece",description="Bir bilmece çöz.")
+    async def riddle(interaction:discord.Interaction):
+        question,answer=random.choice(RIDDLES)
+        view=RiddleView(interaction.user.id,answer)
+        await interaction.response.send_message(f"🧩 **Bilmece:** {question}\nYanıtını butona basarak gönder.",view=view,ephemeral=True)
+    @group.command(name="zar",description="Bir veya iki zar at.")
+    async def dice(interaction:discord.Interaction,zar_sayisi:app_commands.Range[int,1,2]=1):
+        values=[random.randint(1,6) for _ in range(zar_sayisi)]
+        total=sum(values)
+        await interaction.response.send_message(f"🎲 {' + '.join(map(str,values))} = **{total}**",ephemeral=True)
+    @group.command(name="yazi_tura",description="Yazı veya tura at.")
+    async def coin(interaction:discord.Interaction):
+        result=random.choice(("Yazı","Tura"))
+        await interaction.response.send_message(f"🪙 Sonuç: **{result}**",ephemeral=True)
+    @group.command(name="rastgele",description="Belirttiğin aralıktan rastgele sayı üret.")
+    async def random_number(interaction:discord.Interaction,minimum:int,maximum:int):
+        if minimum>=maximum or maximum-minimum>1000000:
+            return await interaction.response.send_message("Geçerli ve en fazla 1.000.000 genişliğinde aralık gir.",ephemeral=True)
+        await interaction.response.send_message(f"🎯 Sonuç: **{random.randint(minimum,maximum)}**",ephemeral=True)
+    return True
+
+class WordAnswerView(discord.ui.View):
+    def __init__(self,owner_id,answer):
+        super().__init__(timeout=45)
+        self.owner_id=owner_id
+        self.answer=answer
+    @discord.ui.button(label="Cevap ver",style=discord.ButtonStyle.primary)
+    async def answer_button(self,interaction,button):
+        modal=WordAnswerModal(self.answer)
+        await interaction.response.send_modal(modal)
+    async def interaction_check(self,interaction):
+        if interaction.user.id!=self.owner_id:
+            await interaction.response.send_message("Bu oyunu yalnızca başlatan kişi oynayabilir.",ephemeral=True)
+            return False
+        return True
+
+class WordAnswerModal(discord.ui.Modal,title="Kelime cevabı"):
+    answer=discord.ui.TextInput(label="Kelime",max_length=40)
+    def __init__(self,correct):
+        super().__init__(timeout=60)
+        self.correct=correct
+    async def on_submit(self,interaction):
+        if str(self.answer.value).strip().casefold()==self.correct:
+            await interaction.response.send_message("🎉 Doğru bildin!",ephemeral=True)
+        else:
+            await interaction.response.send_message(f"Bu sefer olmadı. Doğru kelime: **{self.correct}**",ephemeral=True)
+
+class RiddleView(discord.ui.View):
+    def __init__(self,owner_id,answer):
+        super().__init__(timeout=60)
+        self.owner_id=owner_id
+        self.answer=answer
+    @discord.ui.button(label="Cevapla",style=discord.ButtonStyle.primary)
+    async def answer_button(self,interaction,button):
+        modal=RiddleAnswerModal(self.answer)
+        await interaction.response.send_modal(modal)
+    async def interaction_check(self,interaction):
+        if interaction.user.id!=self.owner_id:
+            await interaction.response.send_message("Bu bilmeceyi yalnızca başlatan kişi cevaplayabilir.",ephemeral=True)
+            return False
+        return True
+
+class RiddleAnswerModal(discord.ui.Modal,title="Bilmece cevabı"):
+    answer=discord.ui.TextInput(label="Cevabın",max_length=80)
+    def __init__(self,correct):
+        super().__init__(timeout=60)
+        self.correct=correct
+    async def on_submit(self,interaction):
+        if str(self.answer.value).strip().casefold()==self.correct:
+            await interaction.response.send_message("✨ Bildin! Tebrikler.",ephemeral=True)
+        else:
+            await interaction.response.send_message(f"Doğru cevap: **{self.correct}**",ephemeral=True)
+
+
+# ===== INLINE: guild_backup.py =====
+"""Portable JSON backup and restore for configurable bot settings."""
+import json
+from datetime import datetime,timezone
+FORMAT_VERSION=1
+def create_guild_backup(db_cursor,guild_id):
+    payload=export_settings(db_cursor,guild_id)
+    payload["format"]="discord-bot-guild-settings"
+    payload["version"]=FORMAT_VERSION
+    payload["created_at"]=datetime.now(timezone.utc).isoformat()
+    return payload
+def serialize_backup(payload):
+    return json.dumps(payload,ensure_ascii=False,indent=2,sort_keys=True)
+def parse_backup(text):
+    try: payload=json.loads(text)
+    except (ValueError,TypeError) as exc: raise ValueError("Yedek JSON biçiminde değil.") from exc
+    if not isinstance(payload,dict): raise ValueError("Yedek bir JSON nesnesi olmalı.")
+    if payload.get("format")!="discord-bot-guild-settings": raise ValueError("Yedek biçimi tanınmıyor.")
+    if payload.get("version")!=FORMAT_VERSION: raise ValueError("Yedek sürümü desteklenmiyor.")
+    if not isinstance(payload.get("settings"),dict): raise ValueError("Yedek ayarları eksik.")
+    return payload
+def preview_backup(payload):
+    settings=payload.get("settings",{})
+    return {"version":payload.get("version"),"created_at":payload.get("created_at"),"setting_count":len(settings),"keys":sorted(settings)}
+def restore_guild_backup(db_cursor,guild_id,payload,actor_id=None,dry_run=True):
+    clean=parse_backup(serialize_backup(payload) if isinstance(payload,dict) else payload)
+    if dry_run: return {"restored":False,"keys":preview_backup(clean)["keys"]}
+    updated=import_settings(db_cursor,guild_id,clean,actor_id)
+    return {"restored":True,"keys":updated}
+def backup_filename(guild_id,created_at=None):
+    stamp=(created_at or datetime.now(timezone.utc)).strftime("%Y%m%d_%H%M%S")
+    return f"guild_{int(guild_id)}_{stamp}.json"
+def compare_backups(left,right):
+    a=left.get("settings",{}); b=right.get("settings",{})
+    keys=set(a)|set(b)
+    return {key:{"before":a.get(key),"after":b.get(key),"changed":a.get(key)!=b.get(key)} for key in sorted(keys) if a.get(key)!=b.get(key)}
+def validate_backup_size(text,maximum=500000):
+    if len(text)>maximum: raise ValueError("Yedek dosyası boyut sınırını aşıyor.")
+    return text
+
+
+# ===== INLINE: guild_birthday_announcer.py =====
+"""Daily birthday announcements using opt-in birthday records."""
+import asyncio
+from datetime import datetime,timezone
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS gba_config(guild_id BIGINT PRIMARY KEY,channel_id BIGINT NOT NULL,enabled BOOLEAN NOT NULL DEFAULT TRUE);
+CREATE TABLE IF NOT EXISTS gba_sent(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,year INTEGER NOT NULL,sent_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,user_id,year));
+"""
+def register_birthday_announcer(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_ready")
+    async def _birthday_worker_start():
+        if getattr(client,"_birthday_worker_started",False): return
+        client._birthday_worker_started=True
+        async def worker():
+            await client.wait_until_ready()
+            last_run=None
+            while not client.is_closed():
+                now=datetime.now(timezone.utc)
+                if now.hour==9 and (last_run is None or last_run.date()!=now.date()):
+                    last_run=now
+                    try:
+                        with db_cursor() as (_,cur):
+                            cur.execute("SELECT b.guild_id,b.user_id,c.channel_id,b.year FROM ce_birthdays b JOIN gba_config c ON c.guild_id=b.guild_id AND c.enabled=TRUE LEFT JOIN gba_sent s ON s.guild_id=b.guild_id AND s.user_id=b.user_id AND s.year=%s WHERE b.month=%s AND b.day=%s AND s.user_id IS NULL",(now.year,now.month,now.day))
+                            rows=cur.fetchall()
+                            for guild_id,user_id,channel_id,year in rows:
+                                cur.execute("INSERT INTO gba_sent(guild_id,user_id,year) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(guild_id,user_id,year))
+                        for guild_id,user_id,channel_id,year in rows:
+                            channel=client.get_channel(channel_id)
+                            if channel:
+                                try: await channel.send(f"🎂 <@{user_id}> doğum günün kutlu olsun!",allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+                                except (discord.Forbidden,discord.HTTPException): pass
+                    except Exception as exc:
+                        print(f"[birthday] announcement error: {type(exc).__name__}")
+                await asyncio.sleep(60)
+        client.loop.create_task(worker())
+    return True
+
+
+# ===== INLINE: guild_digest.py =====
+"""Daily community digest data collection and optional channel delivery."""
+import asyncio
+from datetime import datetime,timezone
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS gd_config(guild_id BIGINT PRIMARY KEY,channel_id BIGINT NOT NULL,enabled BOOLEAN NOT NULL DEFAULT TRUE,hour_utc INTEGER NOT NULL DEFAULT 8);
+CREATE TABLE IF NOT EXISTS gd_sent(guild_id BIGINT NOT NULL,day DATE NOT NULL,message_id BIGINT,PRIMARY KEY(guild_id,day));
+"""
+def register_guild_digest(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_ready")
+    async def _start_digest():
+        if getattr(client,"_guild_digest_started",False): return
+        client._guild_digest_started=True
+        async def worker():
+            await client.wait_until_ready()
+            while not client.is_closed():
+                now=datetime.now(timezone.utc)
+                if now.minute==0:
+                    with db_cursor() as (_,cur):
+                        cur.execute("SELECT guild_id,channel_id FROM gd_config WHERE enabled=TRUE AND hour_utc=%s",(now.hour,))
+                        configs=cur.fetchall()
+                    for guild_id,channel_id in configs:
+                        with db_cursor() as (_,cur):
+                            cur.execute("INSERT INTO gd_sent(guild_id,day) VALUES(%s,CURRENT_DATE) ON CONFLICT DO NOTHING RETURNING guild_id",(guild_id,))
+                            claim=cur.fetchone()
+                        if not claim: continue
+                        guild=client.get_guild(guild_id)
+                        channel=client.get_channel(channel_id)
+                        if not guild or not channel: continue
+                        with db_cursor() as (_,cur):
+                            cur.execute("SELECT COALESCE(SUM(message_count),0),COUNT(DISTINCT user_id) FROM si_message_daily WHERE guild_id=%s AND day=CURRENT_DATE-1",(guild_id,))
+                            messages,active=cur.fetchone()
+                            cur.execute("SELECT COUNT(*) FROM ce_events WHERE guild_id=%s AND starts_at>=NOW() AND starts_at<NOW()+INTERVAL '24 hours'",(guild_id,))
+                            events=cur.fetchone()[0]
+                        embed=discord.Embed(title=f"📰 {guild.name} günlük özeti",color=discord.Color.blurple())
+                        embed.add_field(name="Dünkü mesaj",value=str(messages))
+                        embed.add_field(name="Aktif üye",value=str(active))
+                        embed.add_field(name="Yaklaşan etkinlik",value=str(events))
+                        try:
+                            sent=await channel.send(embed=embed)
+                            with db_cursor() as (_,cur): cur.execute("UPDATE gd_sent SET message_id=%s WHERE guild_id=%s AND day=CURRENT_DATE",(sent.id,guild_id))
+                        except (discord.Forbidden,discord.HTTPException): pass
+                await asyncio.sleep(60)
+        client.loop.create_task(worker())
+    return True
+def configure_digest(db_cursor,guild_id,channel_id,enabled=True,hour_utc=8):
+    hour=max(0,min(23,int(hour_utc)))
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO gd_config(guild_id,channel_id,enabled,hour_utc) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id) DO UPDATE SET channel_id=EXCLUDED.channel_id,enabled=EXCLUDED.enabled,hour_utc=EXCLUDED.hour_utc",(guild_id,channel_id,bool(enabled),hour))
+def get_digest_config(db_cursor,guild_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT channel_id,enabled,hour_utc FROM gd_config WHERE guild_id=%s",(guild_id,))
+        return cur.fetchone()
+
+
+# ===== INLINE: interaction_views.py =====
+"""Reusable interactive Discord views with owner guards and pagination."""
+import discord
+class OwnerView(discord.ui.View):
+    def __init__(self,owner_id,timeout=120):
+        super().__init__(timeout=timeout)
+        self.owner_id=int(owner_id)
+    async def interaction_check(self,interaction):
+        if interaction.user.id!=self.owner_id:
+            await interaction.response.send_message("Bu etkileşimi yalnızca başlatan kişi kullanabilir.",ephemeral=True)
+            return False
+        return True
+class ConfirmActionView(OwnerView):
+    def __init__(self,owner_id,timeout=45):
+        super().__init__(owner_id,timeout)
+        self.confirmed=None
+    @discord.ui.button(label="Onayla",style=discord.ButtonStyle.success)
+    async def confirm(self,interaction,button):
+        self.confirmed=True
+        for child in self.children: child.disabled=True
+        await interaction.response.edit_message(content="İşlem onaylandı.",view=self)
+        self.stop()
+    @discord.ui.button(label="İptal",style=discord.ButtonStyle.danger)
+    async def cancel(self,interaction,button):
+        self.confirmed=False
+        for child in self.children: child.disabled=True
+        await interaction.response.edit_message(content="İşlem iptal edildi.",view=self)
+        self.stop()
+class PagedEmbedView(OwnerView):
+    def __init__(self,owner_id,pages,timeout=120):
+        super().__init__(owner_id,timeout)
+        self.pages=list(pages) or [discord.Embed(description="Gösterilecek veri yok.")]
+        self.index=0
+        self._sync()
+    def _sync(self):
+        self.previous.disabled=self.index<=0
+        self.next.disabled=self.index>=len(self.pages)-1
+    @discord.ui.button(label="◀",style=discord.ButtonStyle.secondary)
+    async def previous(self,interaction,button):
+        self.index=max(0,self.index-1)
+        self._sync()
+        await interaction.response.edit_message(embed=self.pages[self.index],view=self)
+    @discord.ui.button(label="▶",style=discord.ButtonStyle.primary)
+    async def next(self,interaction,button):
+        self.index=min(len(self.pages)-1,self.index+1)
+        self._sync()
+        await interaction.response.edit_message(embed=self.pages[self.index],view=self)
+    async def on_timeout(self):
+        for child in self.children: child.disabled=True
+class SelectCallbackView(OwnerView):
+    def __init__(self,owner_id,options,callback,placeholder="Seçim yap"):
+        super().__init__(owner_id)
+        self.callback_fn=callback
+        select=discord.ui.Select(placeholder=placeholder[:150],options=options[:25],min_values=1,max_values=1)
+        select.callback=self._selected
+        self.add_item(select)
+    async def _selected(self,interaction):
+        select=self.children[0]
+        await self.callback_fn(interaction,select.values[0])
+class TextEntryModal(discord.ui.Modal):
+    def __init__(self,title,label,callback,placeholder="",maximum=1000):
+        super().__init__(title=title[:45],timeout=180)
+        self.callback_fn=callback
+        self.value=discord.ui.TextInput(label=label[:45],placeholder=placeholder[:100],max_length=max(1,min(4000,maximum)))
+        self.add_item(self.value)
+    async def on_submit(self,interaction):
+        await self.callback_fn(interaction,str(self.value.value))
+class RolePickerView(OwnerView):
+    def __init__(self,owner_id,roles):
+        super().__init__(owner_id,timeout=180)
+        self.roles={str(role.id):role for role in roles[:25]}
+        options=[discord.SelectOption(label=role.name[:100],value=str(role.id)) for role in roles[:25]]
+        select=discord.ui.Select(placeholder="Rol seç",options=options,min_values=1,max_values=1)
+        select.callback=self._select_role
+        self.add_item(select)
+    async def _select_role(self,interaction):
+        role=self.roles.get(self.children[0].values[0])
+        if role is None: return await interaction.response.send_message("Rol bulunamadı.",ephemeral=True)
+        guild=interaction.guild
+        me=guild.me
+        if not me or not me.guild_permissions.manage_roles or role>=me.top_role:
+            return await interaction.response.send_message("Bot bu rolü atayamıyor.",ephemeral=True)
+        if role in interaction.user.roles:
+            await interaction.user.remove_roles(role,reason="Role picker")
+            await interaction.response.send_message(f"{role.name} rolünü bıraktın.",ephemeral=True)
+        else:
+            await interaction.user.add_roles(role,reason="Role picker")
+            await interaction.response.send_message(f"{role.name} rolünü aldın.",ephemeral=True)
+class ToggleView(OwnerView):
+    def __init__(self,owner_id,initial=False,callback=None):
+        super().__init__(owner_id)
+        self.enabled=bool(initial)
+        self.callback_fn=callback
+        self._sync()
+    def _sync(self):
+        self.toggle.label="Açık" if self.enabled else "Kapalı"
+        self.toggle.style=discord.ButtonStyle.success if self.enabled else discord.ButtonStyle.secondary
+    @discord.ui.button(label="Kapalı",style=discord.ButtonStyle.secondary)
+    async def toggle(self,interaction,button):
+        self.enabled=not self.enabled
+        self._sync()
+        if self.callback_fn: await self.callback_fn(interaction,self.enabled)
+        else: await interaction.response.edit_message(content=f"Durum: {'Açık' if self.enabled else 'Kapalı'}",view=self)
+class RatingView(OwnerView):
+    def __init__(self,owner_id,callback):
+        super().__init__(owner_id,timeout=120)
+        self.callback_fn=callback
+        for rating in range(1,6):
+            button=discord.ui.Button(label=str(rating),style=discord.ButtonStyle.primary,custom_id=f"rating:{rating}")
+            button.callback=self._make_callback(rating)
+            self.add_item(button)
+    def _make_callback(self,rating):
+        async def callback(interaction):
+            await self.callback_fn(interaction,rating)
+            for child in self.children: child.disabled=True
+            if not interaction.response.is_done(): await interaction.response.edit_message(view=self)
+        return callback
+class ActionMenu(discord.ui.View):
+    def __init__(self,actions,timeout=120):
+        super().__init__(timeout=timeout)
+        self.actions=actions
+        options=[discord.SelectOption(label=str(label)[:100],value=str(key)[:100]) for key,label in list(actions.items())[:25]]
+        select=discord.ui.Select(placeholder="İşlem seç",options=options)
+        select.callback=self._dispatch
+        self.add_item(select)
+    async def _dispatch(self,interaction):
+        key=self.children[0].values[0]
+        callback=self.actions.get(key)
+        if callback is None: return await interaction.response.send_message("İşlem artık mevcut değil.",ephemeral=True)
+        await callback(interaction)
+class DisableOnTimeoutView(discord.ui.View):
+    async def on_timeout(self):
+        for item in self.children: item.disabled=True
+class LinkButtonView(discord.ui.View):
+    def __init__(self,label,url):
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Button(label=label[:80],url=url))
+class MultiPageTextView(OwnerView):
+    def __init__(self,owner_id,pages):
+        super().__init__(owner_id)
+        self.pages=list(pages) or ["Boş"]
+        self.index=0
+    @discord.ui.button(label="Önceki",style=discord.ButtonStyle.secondary)
+    async def previous(self,interaction,button):
+        self.index=max(0,self.index-1)
+        self._update()
+        await interaction.response.edit_message(content=self.pages[self.index],view=self)
+    @discord.ui.button(label="Sonraki",style=discord.ButtonStyle.primary)
+    async def next(self,interaction,button):
+        self.index=min(len(self.pages)-1,self.index+1)
+        self._update()
+        await interaction.response.edit_message(content=self.pages[self.index],view=self)
+    def _update(self):
+        self.previous.disabled=self.index==0
+        self.next.disabled=self.index>=len(self.pages)-1
+    async def on_timeout(self):
+        for child in self.children: child.disabled=True
+
+
+# ===== INLINE: localization.py =====
+"""Small localization catalog for bot responses."""
+CATALOG={
+"tr":{
+"generic.error":"Bir hata oluştu.",
+"generic.no_permission":"Bu işlemi yapmaya yetkin yok.",
+"generic.guild_only":"Bu komut yalnızca sunucuda kullanılabilir.",
+"generic.not_found":"Kayıt bulunamadı.",
+"generic.saved":"Değişiklikler kaydedildi.",
+"generic.deleted":"Kayıt silindi.",
+"generic.cancelled":"İşlem iptal edildi.",
+"generic.confirm":"Onaylıyor musun?",
+"economy.balance":"Bakiye",
+"economy.daily_claimed":"Günlük ödülünü aldın.",
+"economy.daily_wait":"Günlük ödülünü daha önce aldın.",
+"economy.insufficient":"Yeterli bakiyen yok.",
+"economy.transfer_done":"Transfer tamamlandı.",
+"poll.closed":"Bu anket kapalı.",
+"poll.vote_saved":"Oyun kaydedildi.",
+"poll.no_vote":"Bu ankette oyun yok.",
+"event.created":"Etkinlik takvime eklendi.",
+"event.not_found":"Etkinlik bulunamadı.",
+"event.rsvp_saved":"Katılım tercihin kaydedildi.",
+"profile.updated":"Profilin güncellendi.",
+"profile.no_data":"Henüz profil verisi yok.",
+"reminder.created":"Hatırlatıcı oluşturuldu.",
+"reminder.deleted":"Hatırlatıcı silindi.",
+"task.completed":"Görev tamamlandı.",
+"task.not_found":"Görev bulunamadı.",
+"market.listed":"İlan oluşturuldu.",
+"market.closed":"İlan kapatıldı.",
+"market.offer_sent":"Teklif gönderildi.",
+"game.correct":"Doğru cevap!",
+"game.wrong":"Yanlış cevap.",
+"privacy.updated":"Gizlilik tercihin güncellendi.",
+"birthday.saved":"Doğum günün kaydedildi.",
+"feedback.saved":"Geri bildirimin kaydedildi."
+},
+"az":{
+"generic.error":"Xəta baş verdi.",
+"generic.no_permission":"Bu əməliyyat üçün icazən yoxdur.",
+"generic.guild_only":"Bu əmr yalnız serverdə işləyir.",
+"generic.not_found":"Qeyd tapılmadı.",
+"generic.saved":"Dəyişikliklər yadda saxlanıldı.",
+"generic.deleted":"Qeyd silindi.",
+"generic.cancelled":"Əməliyyat ləğv edildi.",
+"generic.confirm":"Təsdiq edirsən?",
+"economy.balance":"Balans",
+"economy.daily_claimed":"Gündəlik mükafatı aldın.",
+"economy.daily_wait":"Gündəlik mükafatı artıq almısan.",
+"economy.insufficient":"Balansın kifayət etmir.",
+"economy.transfer_done":"Köçürmə tamamlandı.",
+"poll.closed":"Bu sorğu bağlıdır.",
+"poll.vote_saved":"Səsin yadda saxlanıldı.",
+"poll.no_vote":"Bu sorğuda səsin yoxdur.",
+"event.created":"Tədbir təqvimə əlavə edildi.",
+"event.not_found":"Tədbir tapılmadı.",
+"event.rsvp_saved":"İştirak seçimin yadda saxlanıldı.",
+"profile.updated":"Profilin yeniləndi.",
+"profile.no_data":"Hələ profil məlumatı yoxdur.",
+"reminder.created":"Xatırlatma yaradıldı.",
+"reminder.deleted":"Xatırlatma silindi.",
+"task.completed":"Tapşırıq tamamlandı.",
+"task.not_found":"Tapşırıq tapılmadı.",
+"market.listed":"Elan yaradıldı.",
+"market.closed":"Elan bağlandı.",
+"market.offer_sent":"Təklif göndərildi.",
+"game.correct":"Düz cavab!",
+"game.wrong":"Yanlış cavab.",
+"privacy.updated":"Məxfilik seçimin yeniləndi.",
+"birthday.saved":"Ad günün yadda saxlanıldı.",
+"feedback.saved":"Rəyin yadda saxlanıldı."
+},
+"en":{
+"generic.error":"Something went wrong.",
+"generic.no_permission":"You do not have permission to do that.",
+"generic.guild_only":"This command is only available in a server.",
+"generic.not_found":"Record not found.",
+"generic.saved":"Changes saved.",
+"generic.deleted":"Record deleted.",
+"generic.cancelled":"Operation cancelled.",
+"generic.confirm":"Do you want to continue?",
+"economy.balance":"Balance",
+"economy.daily_claimed":"Daily reward claimed.",
+"economy.daily_wait":"You have already claimed today's reward.",
+"economy.insufficient":"You do not have enough balance.",
+"economy.transfer_done":"Transfer completed.",
+"poll.closed":"This poll is closed.",
+"poll.vote_saved":"Your vote was saved.",
+"poll.no_vote":"You have not voted in this poll.",
+"event.created":"Event added to the calendar.",
+"event.not_found":"Event not found.",
+"event.rsvp_saved":"Your RSVP was saved.",
+"profile.updated":"Your profile was updated.",
+"profile.no_data":"No profile data yet.",
+"reminder.created":"Reminder created.",
+"reminder.deleted":"Reminder deleted.",
+"task.completed":"Task completed.",
+"task.not_found":"Task not found.",
+"market.listed":"Listing created.",
+"market.closed":"Listing closed.",
+"market.offer_sent":"Offer sent.",
+"game.correct":"Correct answer!",
+"game.wrong":"Incorrect answer.",
+"privacy.updated":"Privacy preference updated.",
+"birthday.saved":"Birthday saved.",
+"feedback.saved":"Feedback saved."
+}}
+def normalize_locale(locale):
+    value=str(locale or "tr").lower().replace("_","-")
+    return value if value in CATALOG else value.split("-",1)[0] if value.split("-",1)[0] in CATALOG else "tr"
+def translate(key,locale="tr",default=None,**values):
+    lang=normalize_locale(locale)
+    message=CATALOG.get(lang,{}).get(key)
+    if message is None: message=CATALOG["tr"].get(key,default or key)
+    try: return message.format(**values)
+    except (KeyError,ValueError): return message
+def get_locale_catalog(locale="tr"):
+    return dict(CATALOG.get(normalize_locale(locale),CATALOG["tr"]))
+def add_translation(locale,key,value):
+    lang=normalize_locale(locale)
+    if lang not in CATALOG: CATALOG[lang]={}
+    CATALOG[lang][str(key)]=str(value)
+def missing_translations(locale):
+    lang=normalize_locale(locale)
+    base=set(CATALOG["tr"])
+    return sorted(base-set(CATALOG.get(lang,{})))
+def validate_catalog():
+    keys=set(CATALOG["tr"])
+    return {locale:{"missing":sorted(keys-set(messages)),"extra":sorted(set(messages)-keys)} for locale,messages in CATALOG.items()}
+def supported_locales():
+    return sorted(CATALOG)
+
+
+# ===== INLINE: market_tools.py =====
+"""Extra marketplace tools attached to the existing market command group."""
+import discord
+from discord import app_commands
+def register_market_tools(tree,client,db_cursor):
+    group=tree.get_command("pazar")
+    if group is None: raise RuntimeError("pazar komut grubu bulunamadı")
+    @group.command(name="ilan_duzenle",description="Kendi ilanının açıklamasını ve fiyatını değiştir.")
+    async def edit_listing(interaction:discord.Interaction,ilan_id:int,aciklama:str,fiyat:app_commands.Range[int,0,1000000]):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE cm_listings SET description=%s,price=%s WHERE id=%s AND guild_id=%s AND seller_id=%s AND active=TRUE RETURNING title",(aciklama[:800],fiyat,ilan_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message(f"{row[0]} ilanı güncellendi." if row else "Aktif ilan bulunamadı.",ephemeral=True)
+    @group.command(name="ilanim_sil",description="Kendi ilanını kalıcı olarak sil.")
+    async def delete_listing(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM cm_listings WHERE id=%s AND guild_id=%s AND seller_id=%s RETURNING id",(ilan_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("İlan silindi." if row else "İlan bulunamadı.",ephemeral=True)
+    @group.command(name="teklif_iptal",description="Gönderdiğin bekleyen teklifi iptal et.")
+    async def cancel_offer(interaction:discord.Interaction,teklif_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE cm_orders SET status='cancelled' WHERE id=%s AND buyer_id=%s AND status='requested' RETURNING id",(teklif_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Teklif iptal edildi." if row else "Bekleyen teklif bulunamadı.",ephemeral=True)
+    @group.command(name="ilan_detay",description="Bir ilan hakkında ayrıntı göster.")
+    async def listing_detail(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT seller_id,title,description,price,active,created_at FROM cm_listings WHERE id=%s AND guild_id=%s",(ilan_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("İlan bulunamadı.",ephemeral=True)
+        seller,title,description,price,active,created=row
+        embed=discord.Embed(title=title,description=description,color=discord.Color.green() if active else discord.Color.greyple())
+        embed.add_field(name="Fiyat",value=f"{price} jeton")
+        embed.add_field(name="Satıcı",value=f"<@{seller}>")
+        embed.add_field(name="Durum",value="Aktif" if active else "Kapalı")
+        embed.add_field(name="Tarih",value=discord.utils.format_dt(created,style="D"))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    return True
+
+
+# ===== INLINE: member_badges.py =====
+"""Manual and automatic member badge catalog."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS mb_badges(guild_id BIGINT NOT NULL,badge_key TEXT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,emoji TEXT NOT NULL DEFAULT '🏅',PRIMARY KEY(guild_id,badge_key));
+CREATE TABLE IF NOT EXISTS mb_awards(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,badge_key TEXT NOT NULL,awarded_by BIGINT,awarded_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,user_id,badge_key),FOREIGN KEY(guild_id,badge_key) REFERENCES mb_badges(guild_id,badge_key) ON DELETE CASCADE);
+"""
+def ensure_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+def award_badge(db_cursor,guild_id,user_id,badge_key,actor_id=None):
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO mb_awards(guild_id,user_id,badge_key,awarded_by) SELECT %s,%s,badge_key,%s FROM mb_badges WHERE guild_id=%s AND badge_key=%s ON CONFLICT DO NOTHING RETURNING badge_key",(guild_id,user_id,actor_id,guild_id,badge_key))
+        return cur.fetchone() is not None
+def revoke_badge(db_cursor,guild_id,user_id,badge_key):
+    with db_cursor() as (_,cur):
+        cur.execute("DELETE FROM mb_awards WHERE guild_id=%s AND user_id=%s AND badge_key=%s RETURNING badge_key",(guild_id,user_id,badge_key))
+        return cur.fetchone() is not None
+def list_badges(db_cursor,guild_id,user_id=None):
+    with db_cursor() as (_,cur):
+        if user_id is None:
+            cur.execute("SELECT badge_key,title,description,emoji FROM mb_badges WHERE guild_id=%s ORDER BY title",(guild_id,))
+        else:
+            cur.execute("SELECT b.badge_key,b.title,b.description,b.emoji,a.awarded_at FROM mb_awards a JOIN mb_badges b ON b.guild_id=a.guild_id AND b.badge_key=a.badge_key WHERE a.guild_id=%s AND a.user_id=%s ORDER BY a.awarded_at DESC",(guild_id,user_id))
+        return cur.fetchall()
+def register_member_badges(tree,client,db_cursor):
+    ensure_schema(db_cursor)
+    group=tree.get_command("itibar")
+    if group is None: raise RuntimeError("itibar grubu bulunamadı")
+    @group.command(name="rozetler",description="Kendi rozet koleksiyonunu göster.")
+    async def badges(interaction:discord.Interaction,uye:discord.Member=None):
+        target=uye or interaction.user
+        rows=list_badges(db_cursor,interaction.guild_id,target.id)
+        if not rows: return await interaction.response.send_message("Bu üyede henüz rozet yok.",ephemeral=True)
+        lines=[f"{emoji} **{title}** — {description}" for key,title,description,emoji,awarded in rows]
+        await interaction.response.send_message(f"🏅 {target.display_name} rozetleri\n"+"\n".join(lines),ephemeral=True)
+    @group.command(name="rozet_ver",description="Bir üyeye katalogdan rozet ver.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def give(interaction:discord.Interaction,uye:discord.Member,rozet_kodu:str):
+        ok=award_badge(db_cursor,interaction.guild_id,uye.id,rozet_kodu,interaction.user.id)
+        await interaction.response.send_message("Rozet verildi." if ok else "Rozet kodu bulunamadı veya üye rozete zaten sahip.",ephemeral=True)
+    @group.command(name="rozet_olustur",description="Sunucu rozet kataloğuna rozet ekle.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def create(interaction:discord.Interaction,kod:str,baslik:str,aciklama:str,emoji:str="🏅"):
+        key=kod.lower()
+        if not key.replace("_","").isalnum() or len(key)>32: return await interaction.response.send_message("Rozet kodu geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mb_badges(guild_id,badge_key,title,description,emoji) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,badge_key) DO UPDATE SET title=EXCLUDED.title,description=EXCLUDED.description,emoji=EXCLUDED.emoji",(interaction.guild_id,key,baslik[:80],aciklama[:180],emoji[:20]))
+        await interaction.response.send_message("Rozet kataloğa eklendi.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: member_challenges.py =====
+"""Opt-in personal challenges with progress and completion rewards."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS mc_definitions(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,target INTEGER NOT NULL CHECK(target>0),reward INTEGER NOT NULL DEFAULT 0,metric TEXT NOT NULL,active BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS mc_entries(challenge_id BIGINT NOT NULL REFERENCES mc_definitions(id) ON DELETE CASCADE,user_id BIGINT NOT NULL,progress INTEGER NOT NULL DEFAULT 0,completed BOOLEAN NOT NULL DEFAULT FALSE,joined_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(challenge_id,user_id));
+"""
+def ensure_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+def create_challenge(db_cursor,guild_id,title,description,target,reward,metric):
+    if metric not in {"messages","voice_minutes","reputation"}: raise ValueError("Metrik geçersiz.")
+    target=max(1,min(1000000,int(target))); reward=max(0,min(100000,int(reward)))
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO mc_definitions(guild_id,title,description,target,reward,metric) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(guild_id,title[:100],description[:800],target,reward,metric))
+        return cur.fetchone()[0]
+def join_challenge(db_cursor,challenge_id,user_id,guild_id):
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO mc_entries(challenge_id,user_id) SELECT id,%s FROM mc_definitions WHERE id=%s AND guild_id=%s AND active=TRUE ON CONFLICT DO NOTHING RETURNING challenge_id",(user_id,challenge_id,guild_id))
+        return cur.fetchone() is not None
+def update_challenge_progress(db_cursor,challenge_id,user_id,amount):
+    with db_cursor() as (_,cur):
+        cur.execute("UPDATE mc_entries e SET progress=LEAST(d.target,e.progress+%s),completed=(e.progress+%s)>=d.target FROM mc_definitions d WHERE e.challenge_id=d.id AND e.challenge_id=%s AND e.user_id=%s AND e.completed=FALSE RETURNING e.progress,e.completed,d.target,d.reward",(max(0,int(amount)),max(0,int(amount)),challenge_id,user_id))
+        return cur.fetchone()
+def list_challenges(db_cursor,guild_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT id,title,description,target,reward,metric FROM mc_definitions WHERE guild_id=%s AND active=TRUE ORDER BY id DESC LIMIT 30",(guild_id,))
+        return cur.fetchall()
+def challenge_leaderboard(db_cursor,challenge_id,limit=10):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT user_id,progress,completed FROM mc_entries WHERE challenge_id=%s ORDER BY completed DESC,progress DESC LIMIT %s",(challenge_id,max(1,min(25,int(limit)))))
+        return cur.fetchall()
+def register_member_challenges(tree,client,db_cursor):
+    ensure_schema(db_cursor)
+    group=tree.get_command("itibar")
+    if group is None: raise RuntimeError("itibar grubu bulunamadı")
+    @group.command(name="meydanokuma",description="Aktif topluluk meydan okumalarını göster.")
+    async def challenges(interaction:discord.Interaction):
+        rows=list_challenges(db_cursor,interaction.guild_id)
+        if not rows: return await interaction.response.send_message("Aktif meydan okuma yok.",ephemeral=True)
+        embed=discord.Embed(title="🏁 Topluluk meydan okumaları",color=discord.Color.gold())
+        for cid,title,description,target,reward,metric in rows:
+            embed.add_field(name=f"#{cid} {title}",value=f"{description}\nHedef: {target} {metric} · Ödül: {reward} jeton",inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="meydanokuma_katil",description="Bir meydan okumaya katıl.")
+    async def join(interaction:discord.Interaction,meydan_id:int):
+        ok=join_challenge(db_cursor,meydan_id,interaction.user.id,interaction.guild_id)
+        await interaction.response.send_message("Meydan okumaya katıldın." if ok else "Meydan okuma bulunamadı veya zaten katıldın.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: member_collection.py =====
+"""Personal bookmarks and reusable text snippets."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS mc_bookmarks(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,label TEXT NOT NULL,url TEXT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS mc_snippets(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,shortcut TEXT NOT NULL,body TEXT NOT NULL,updated_at TIMESTAMPTZ DEFAULT NOW(),UNIQUE(guild_id,user_id,shortcut));
+CREATE INDEX IF NOT EXISTS mc_bookmarks_owner ON mc_bookmarks(guild_id,user_id,id DESC);
+"""
+def register_member_collection(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="arsivim",description="Kişisel bağlantı ve metin arşivin")
+    @group.command(name="baglanti_ekle",description="Arşivine bağlantı kaydet.")
+    async def add_link(interaction:discord.Interaction,ad:str,url:str):
+        if not url.startswith(("https://","http://")): return await interaction.response.send_message("Geçerli bir http veya https bağlantısı gir.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mc_bookmarks(guild_id,user_id,label,url) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id or 0,interaction.user.id,ad[:80],url[:1000]))
+            bid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Bağlantı kaydedildi: #{bid}",ephemeral=True)
+    @group.command(name="baglantilar",description="Kaydettiğin bağlantıları listeler.")
+    async def links(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,label,url FROM mc_bookmarks WHERE guild_id=%s AND user_id=%s ORDER BY id DESC LIMIT 15",(interaction.guild_id or 0,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Arşivinde bağlantı yok.",ephemeral=True)
+        await interaction.response.send_message("🔖 Arşivin\n"+"\n".join(f"#{i} {label}\n<{url}>" for i,label,url in rows),ephemeral=True)
+    @group.command(name="baglanti_sil",description="Arşivindeki bağlantıyı sil.")
+    async def delete_link(interaction:discord.Interaction,baglanti_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM mc_bookmarks WHERE id=%s AND user_id=%s AND guild_id=%s RETURNING id",(baglanti_id,interaction.user.id,interaction.guild_id or 0))
+            row=cur.fetchone()
+        await interaction.response.send_message("Bağlantı silindi." if row else "Bağlantı bulunamadı.",ephemeral=True)
+    @group.command(name="kisayol_kaydet",description="Tekrar kullanmak için metin kısayolu kaydet.")
+    async def shortcut_save(interaction:discord.Interaction,kisayol:str,metin:str):
+        key=kisayol.strip().lower()
+        if not key.replace("_","").isalnum() or len(key)>32: return await interaction.response.send_message("Kısayol harf, rakam ve alt çizgiden oluşmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mc_snippets(guild_id,user_id,shortcut,body) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id,user_id,shortcut) DO UPDATE SET body=EXCLUDED.body,updated_at=NOW()",(interaction.guild_id or 0,interaction.user.id,key,metin[:1800]))
+        await interaction.response.send_message(f"Kısayol {key} kaydedildi.",ephemeral=True)
+    @group.command(name="kisayol",description="Kayıtlı metin kısayolunu görüntüle.")
+    async def shortcut_read(interaction:discord.Interaction,kisayol:str):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT body FROM mc_snippets WHERE guild_id=%s AND user_id=%s AND shortcut=%s",(interaction.guild_id or 0,interaction.user.id,kisayol.lower()))
+            row=cur.fetchone()
+        await interaction.response.send_message(row[0] if row else "Kısayol bulunamadı.",ephemeral=True)
+    @group.command(name="kisayollar",description="Kayıtlı metin kısayollarını listeler.")
+    async def shortcut_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT shortcut,updated_at FROM mc_snippets WHERE guild_id=%s AND user_id=%s ORDER BY shortcut LIMIT 30",(interaction.guild_id or 0,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Kısayolun yok.",ephemeral=True)
+        await interaction.response.send_message("Kısayolların\n"+"\n".join(f"• {k} · {d:%d.%m.%Y}" for k,d in rows),ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: member_favorites.py =====
+"""Member favorite lists and pinned profile items."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS mf_favorites(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,item_type TEXT NOT NULL,item_key TEXT NOT NULL,label TEXT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,user_id,item_type,item_key));
+"""
+def register_member_favorites(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("arsivim")
+    if group is None: raise RuntimeError("arsivim grubu bulunamadı")
+    @group.command(name="favori_ekle",description="Kişisel favori listene öğe ekle.")
+    async def add(interaction:discord.Interaction,tur:str,kod:str,ad:str):
+        if tur not in {"oyun","etkinlik","baglanti","diger"}: return await interaction.response.send_message("Tür oyun, etkinlik, baglanti veya diger olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mf_favorites(guild_id,user_id,item_type,item_key,label) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING item_key",(interaction.guild_id or 0,interaction.user.id,tur,kod[:60],ad[:80]))
+            row=cur.fetchone()
+        await interaction.response.send_message("Favorilere eklendi." if row else "Bu öğe zaten favorilerinde.",ephemeral=True)
+    @group.command(name="favorilerim",description="Kişisel favori listeni göster.")
+    async def list_favorites(interaction:discord.Interaction,tur:str=""):
+        with db_cursor() as (_,cur):
+            if tur:
+                cur.execute("SELECT item_type,item_key,label FROM mf_favorites WHERE guild_id=%s AND user_id=%s AND item_type=%s ORDER BY created_at DESC LIMIT 30",(interaction.guild_id or 0,interaction.user.id,tur))
+            else:
+                cur.execute("SELECT item_type,item_key,label FROM mf_favorites WHERE guild_id=%s AND user_id=%s ORDER BY created_at DESC LIMIT 30",(interaction.guild_id or 0,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Favori listen boş.",ephemeral=True)
+        await interaction.response.send_message("\n".join(f"• [{kind}] {label} ({key})" for kind,key,label in rows),ephemeral=True)
+    @group.command(name="favori_sil",description="Favorilerinden bir öğeyi sil.")
+    async def delete_favorite(interaction:discord.Interaction,tur:str,kod:str):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM mf_favorites WHERE guild_id=%s AND user_id=%s AND item_type=%s AND item_key=%s RETURNING item_key",(interaction.guild_id or 0,interaction.user.id,tur,kod))
+            row=cur.fetchone()
+        await interaction.response.send_message("Favori silindi." if row else "Favori bulunamadı.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: member_gallery.py =====
+"""Member-owned gallery of safe external image links."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS mg_gallery_items(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,title TEXT NOT NULL,url TEXT NOT NULL,caption TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS mg_gallery_owner ON mg_gallery_items(guild_id,user_id,id DESC);
+"""
+def register_member_gallery(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("arsivim")
+    if group is None: raise RuntimeError("arsivim grubu bulunamadı")
+    @group.command(name="galeri_ekle",description="Kişisel galerine görsel bağlantısı ekle.")
+    async def add(interaction:discord.Interaction,baslik:str,url:str,aciklama:str=""):
+        if not url.startswith(("https://","http://")): return await interaction.response.send_message("Görsel URL'si http veya https olmalı.",ephemeral=True)
+        if len(url)>1000: return await interaction.response.send_message("URL çok uzun.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mg_gallery_items(guild_id,user_id,title,url,caption) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id or 0,interaction.user.id,baslik[:80],url,aciklama[:250]))
+            item_id=cur.fetchone()[0]
+        await interaction.response.send_message(f"Görsel galerine eklendi: #{item_id}",ephemeral=True)
+    @group.command(name="galerim",description="Kişisel galerindeki görselleri göster.")
+    async def gallery(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,url,caption FROM mg_gallery_items WHERE guild_id=%s AND user_id=%s ORDER BY id DESC LIMIT 10",(interaction.guild_id or 0,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Galerin boş.",ephemeral=True)
+        embed=discord.Embed(title=f"🖼️ {interaction.user.display_name} galerisi",color=discord.Color.blurple())
+        for item_id,title,url,caption in rows:
+            embed.add_field(name=f"#{item_id} {title}",value=f"{caption}\n{url}",inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="galeri_sil",description="Galerindeki bir görseli sil.")
+    async def delete(interaction:discord.Interaction,gorsel_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM mg_gallery_items WHERE id=%s AND guild_id=%s AND user_id=%s RETURNING id",(gorsel_id,interaction.guild_id or 0,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Görsel silindi." if row else "Görsel bulunamadı.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: member_milestones.py =====
+"""Automatic milestone announcements for levels and community tenure."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS mm_milestones(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,milestone_key TEXT NOT NULL,announced_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,user_id,milestone_key));
+CREATE TABLE IF NOT EXISTS mm_config(guild_id BIGINT PRIMARY KEY,channel_id BIGINT,enabled BOOLEAN NOT NULL DEFAULT TRUE);
+"""
+MILESTONES=(7,30,100,365)
+def register_member_milestones(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_member_join")
+    async def _check_join_milestone(member):
+        days=max(0,(discord.utils.utcnow()-member.created_at).days)
+        if days<365: return
+        key="account_365"
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mm_milestones(guild_id,user_id,milestone_key) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING user_id",(member.guild.id,member.id,key))
+            created=cur.fetchone()
+            cur.execute("SELECT channel_id,enabled FROM mm_config WHERE guild_id=%s",(member.guild.id,))
+            config=cur.fetchone()
+        if not created or not config or not config[1] or not config[0]: return
+        channel=client.get_channel(config[0])
+        if channel:
+            try: await channel.send(f"🎉 {member.mention} hesabı bir yaşını doldurdu!",allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+            except (discord.Forbidden,discord.HTTPException): pass
+    return True
+def record_milestone(db_cursor,guild_id,user_id,key):
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO mm_milestones(guild_id,user_id,milestone_key) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING user_id",(guild_id,user_id,str(key)[:60]))
+        return cur.fetchone() is not None
+def get_milestones(db_cursor,guild_id,user_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT milestone_key,announced_at FROM mm_milestones WHERE guild_id=%s AND user_id=%s ORDER BY announced_at",(guild_id,user_id))
+        return cur.fetchall()
+
+
+# ===== INLINE: member_notifications.py =====
+"""Member notification preferences and durable inbox."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS mn_inbox(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,kind TEXT NOT NULL DEFAULT 'info',read_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS mn_inbox_unread ON mn_inbox(guild_id,user_id,created_at DESC) WHERE read_at IS NULL;
+"""
+def ensure_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+def create_notification(db_cursor,guild_id,user_id,title,body,kind="info"):
+    if kind not in {"info","success","warning","event","reward"}: kind="info"
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO mn_inbox(guild_id,user_id,title,body,kind) VALUES(%s,%s,%s,%s,%s) RETURNING id",(guild_id,user_id,title[:100],body[:1000],kind))
+        return cur.fetchone()[0]
+def list_notifications(db_cursor,guild_id,user_id,unread_only=False,limit=15):
+    limit=max(1,min(50,int(limit)))
+    query="SELECT id,title,body,kind,created_at,read_at FROM mn_inbox WHERE guild_id=%s AND user_id=%s"
+    args=[guild_id,user_id]
+    if unread_only: query+=" AND read_at IS NULL"
+    query+=" ORDER BY id DESC LIMIT %s"; args.append(limit)
+    with db_cursor() as (_,cur):
+        cur.execute(query,tuple(args))
+        return cur.fetchall()
+def mark_notification_read(db_cursor,guild_id,user_id,notification_id):
+    with db_cursor() as (_,cur):
+        cur.execute("UPDATE mn_inbox SET read_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s AND read_at IS NULL RETURNING id",(notification_id,guild_id,user_id))
+        return cur.fetchone() is not None
+def mark_all_read(db_cursor,guild_id,user_id):
+    with db_cursor() as (_,cur):
+        cur.execute("UPDATE mn_inbox SET read_at=NOW() WHERE guild_id=%s AND user_id=%s AND read_at IS NULL",(guild_id,user_id))
+        return cur.rowcount
+def unread_count(db_cursor,guild_id,user_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT COUNT(*) FROM mn_inbox WHERE guild_id=%s AND user_id=%s AND read_at IS NULL",(guild_id,user_id))
+        return cur.fetchone()[0]
+def prune_notifications(db_cursor,days=180):
+    days=max(30,min(3650,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("DELETE FROM mn_inbox WHERE created_at<NOW()-(%s * INTERVAL '1 day') AND read_at IS NOT NULL",(days,))
+        return cur.rowcount
+def register_member_notifications(tree,client,db_cursor):
+    ensure_schema(db_cursor)
+    group=tree.get_command("arsivim")
+    if group is None: raise RuntimeError("arsivim grubu bulunamadı")
+    @group.command(name="bildirimlerim",description="Kişisel bildirim kutunu göster.")
+    async def inbox(interaction:discord.Interaction):
+        rows=list_notifications(db_cursor,interaction.guild_id or 0,interaction.user.id,False,15)
+        if not rows: return await interaction.response.send_message("Bildirim kutun boş.",ephemeral=True)
+        lines=[]
+        for nid,title,body,kind,created,read in rows:
+            marker="✓" if read else "●"
+            lines.append(f"{marker} **#{nid} {title}**\n{body[:180]}\n{created:%d.%m.%Y %H:%M}")
+        await interaction.response.send_message("\n\n".join(lines),ephemeral=True)
+    @group.command(name="bildirim_okundu",description="Bir bildirimi okundu olarak işaretle.")
+    async def mark_read(interaction:discord.Interaction,bildirim_id:int):
+        ok=mark_notification_read(db_cursor,interaction.guild_id or 0,interaction.user.id,bildirim_id)
+        await interaction.response.send_message("Bildirim okundu." if ok else "Bildirim bulunamadı veya zaten okunmuş.",ephemeral=True)
+    @group.command(name="bildirimleri_temizle",description="Tüm bildirimleri okundu işaretle.")
+    async def clear_inbox(interaction:discord.Interaction):
+        count=mark_all_read(db_cursor,interaction.guild_id or 0,interaction.user.id)
+        await interaction.response.send_message(f"{count} bildirim okundu işaretlendi.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: member_preferences.py =====
+"""Member-level language, timezone and notification preferences."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS mp_preferences(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,locale TEXT NOT NULL DEFAULT 'tr',timezone TEXT NOT NULL DEFAULT 'UTC',notifications BOOLEAN NOT NULL DEFAULT TRUE,private_profile BOOLEAN NOT NULL DEFAULT FALSE,updated_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,user_id));
+"""
+def register_member_preferences(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("arsivim")
+    if group is None: raise RuntimeError("arsivim grubu bulunamadı")
+    @group.command(name="tercihlerim",description="Kişisel dil ve bildirim tercihlerini göster.")
+    async def preferences(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT locale,timezone,notifications,private_profile FROM mp_preferences WHERE guild_id=%s AND user_id=%s",(interaction.guild_id or 0,interaction.user.id))
+            row=cur.fetchone()
+        locale,zone,notifications,private=row if row else ("tr","UTC",True,False)
+        embed=discord.Embed(title="⚙️ Kişisel tercihler",color=discord.Color.blurple())
+        embed.add_field(name="Dil",value=locale)
+        embed.add_field(name="Saat dilimi",value=zone)
+        embed.add_field(name="Bildirimler",value="Açık" if notifications else "Kapalı")
+        embed.add_field(name="Profil",value="Gizli" if private else "Açık")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="dil",description="Kişisel yanıt dilini ayarla.")
+    async def set_language(interaction:discord.Interaction,dil:str):
+        if dil not in {"tr","az","en"}: return await interaction.response.send_message("Dil tr, az veya en olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mp_preferences(guild_id,user_id,locale) VALUES(%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET locale=EXCLUDED.locale,updated_at=NOW()",(interaction.guild_id or 0,interaction.user.id,dil))
+        await interaction.response.send_message(f"Dil tercihin {dil} olarak kaydedildi.",ephemeral=True)
+    @group.command(name="bildirim",description="Kişisel bildirimleri aç veya kapat.")
+    async def set_notifications(interaction:discord.Interaction,durum:bool):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mp_preferences(guild_id,user_id,notifications) VALUES(%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET notifications=EXCLUDED.notifications,updated_at=NOW()",(interaction.guild_id or 0,interaction.user.id,durum))
+        await interaction.response.send_message("Bildirim tercihin güncellendi.",ephemeral=True)
+    @group.command(name="profil_gizlilik",description="Kişisel profilini gizle veya herkese aç.")
+    async def set_privacy(interaction:discord.Interaction,gizli:bool):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mp_preferences(guild_id,user_id,private_profile) VALUES(%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET private_profile=EXCLUDED.private_profile,updated_at=NOW()",(interaction.guild_id or 0,interaction.user.id,gizli))
+        await interaction.response.send_message("Profil gizlilik tercihin güncellendi.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: member_statistics.py =====
+"""Reusable aggregate queries for member activity."""
+def message_totals(db_cursor,guild_id,user_id,days=30):
+    days=max(1,min(3650,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT COALESCE(SUM(message_count),0),COUNT(*) FILTER(WHERE message_count>0),COALESCE(MAX(message_count),0) FROM si_message_daily WHERE guild_id=%s AND user_id=%s AND day>=CURRENT_DATE-(%s * INTERVAL '1 day')",(guild_id,user_id,days))
+        return cur.fetchone()
+def voice_totals(db_cursor,guild_id,user_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT total_seconds,sessions,last_seen FROM vr_totals WHERE guild_id=%s AND user_id=%s",(guild_id,user_id))
+        return cur.fetchone() or (0,0,None)
+def activity_rank(db_cursor,guild_id,user_id,days=30):
+    days=max(1,min(3650,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("WITH ranked AS (SELECT user_id,SUM(message_count) AS total,RANK() OVER(ORDER BY SUM(message_count) DESC) AS position FROM si_message_daily WHERE guild_id=%s AND day>=CURRENT_DATE-(%s * INTERVAL '1 day') GROUP BY user_id) SELECT position,total FROM ranked WHERE user_id=%s",(guild_id,days,user_id))
+        return cur.fetchone()
+def daily_activity(db_cursor,guild_id,user_id,days=7):
+    days=max(1,min(90,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT day,message_count FROM si_message_daily WHERE guild_id=%s AND user_id=%s AND day>=CURRENT_DATE-(%s * INTERVAL '1 day') ORDER BY day",(guild_id,user_id,days))
+        return cur.fetchall()
+def top_message_members(db_cursor,guild_id,days=7,limit=10):
+    days=max(1,min(365,int(days))); limit=max(1,min(25,int(limit)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT user_id,SUM(message_count) AS total FROM si_message_daily WHERE guild_id=%s AND day>=CURRENT_DATE-(%s * INTERVAL '1 day') GROUP BY user_id ORDER BY total DESC LIMIT %s",(guild_id,days,limit))
+        return cur.fetchall()
+def top_voice_members(db_cursor,guild_id,limit=10):
+    limit=max(1,min(25,int(limit)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT user_id,total_seconds,sessions FROM vr_totals WHERE guild_id=%s ORDER BY total_seconds DESC LIMIT %s",(guild_id,limit))
+        return cur.fetchall()
+def activity_summary(db_cursor,guild_id,days=7):
+    days=max(1,min(365,int(days)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT COALESCE(SUM(message_count),0),COUNT(DISTINCT user_id),COUNT(DISTINCT day) FROM si_message_daily WHERE guild_id=%s AND day>=CURRENT_DATE-(%s * INTERVAL '1 day')",(guild_id,days))
+        messages,users,active_days=cur.fetchone()
+        cur.execute("SELECT COALESCE(SUM(total_seconds),0),COUNT(*) FROM vr_totals WHERE guild_id=%s",(guild_id,))
+        voice_seconds,voice_users=cur.fetchone()
+    return {"messages":messages,"active_users":users,"active_days":active_days,"voice_seconds":voice_seconds,"voice_users":voice_users}
+def activity_summary_embed(guild,summary):
+    import discord
+    embed=discord.Embed(title=f"{guild.name} aktivite özeti",color=discord.Color.blurple())
+    for key,value in summary.items():
+        embed.add_field(name=key.replace("_"," ").title(),value=f"{value:,}".replace(",","."),inline=True)
+    return embed
+
+
+# ===== INLINE: member_streaks.py =====
+"""Daily participation streak tracking."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS ms_streaks(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,current_streak INTEGER NOT NULL DEFAULT 0,best_streak INTEGER NOT NULL DEFAULT 0,last_day DATE,active_days BIGINT NOT NULL DEFAULT 0,PRIMARY KEY(guild_id,user_id));
+CREATE INDEX IF NOT EXISTS ms_streak_rank ON ms_streaks(guild_id,current_streak DESC);
+"""
+def register_member_streaks(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_message")
+    async def _streak_message(message):
+        if not message.guild or message.author.bot: return
+        with db_cursor() as (_,cur):
+            cur.execute("""
+            INSERT INTO ms_streaks(guild_id,user_id,current_streak,best_streak,last_day,active_days)
+            VALUES(%s,%s,1,1,CURRENT_DATE,1)
+            ON CONFLICT(guild_id,user_id) DO UPDATE SET
+              current_streak=CASE
+                WHEN ms_streaks.last_day=CURRENT_DATE THEN ms_streaks.current_streak
+                WHEN ms_streaks.last_day=CURRENT_DATE-1 THEN ms_streaks.current_streak+1
+                ELSE 1 END,
+              best_streak=GREATEST(ms_streaks.best_streak,CASE
+                WHEN ms_streaks.last_day=CURRENT_DATE THEN ms_streaks.current_streak
+                WHEN ms_streaks.last_day=CURRENT_DATE-1 THEN ms_streaks.current_streak+1
+                ELSE 1 END),
+              active_days=CASE WHEN ms_streaks.last_day=CURRENT_DATE THEN ms_streaks.active_days ELSE ms_streaks.active_days+1 END,
+              last_day=CURRENT_DATE
+            """,(message.guild.id,message.author.id))
+    return True
+def get_streak(db_cursor,guild_id,user_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT current_streak,best_streak,active_days,last_day FROM ms_streaks WHERE guild_id=%s AND user_id=%s",(guild_id,user_id))
+        return cur.fetchone()
+def get_streak_leaderboard(db_cursor,guild_id,limit=10):
+    limit=max(1,min(25,int(limit)))
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT user_id,current_streak,best_streak,active_days FROM ms_streaks WHERE guild_id=%s ORDER BY current_streak DESC,best_streak DESC LIMIT %s",(guild_id,limit))
+        return cur.fetchall()
+
+
+# ===== INLINE: member_tools.py =====
+"""Member productivity features: reminders, personal notes, task lists and feedback."""
+from datetime import datetime, timezone
+import discord
+from discord import app_commands
+
+DDL = """
+CREATE TABLE IF NOT EXISTS mt_reminders(
+ id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+ channel_id BIGINT NOT NULL,body TEXT NOT NULL,due_at TIMESTAMPTZ NOT NULL,
+ sent BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS mt_notes(
+ id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+ title TEXT NOT NULL,body TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS mt_tasks(
+ id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+ body TEXT NOT NULL,done BOOLEAN NOT NULL DEFAULT FALSE,
+ due_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS mt_feedback(
+ id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+ category TEXT NOT NULL,body TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS mt_due_reminders ON mt_reminders(due_at) WHERE sent=FALSE;
+CREATE INDEX IF NOT EXISTS mt_user_tasks ON mt_tasks(guild_id,user_id,done,id);
+"""
+
+def register_member_tools(tree, client, db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="kisisel",description="Kişisel not, görev ve hatırlatıcı araçları")
+
+    @group.command(name="hatirlat",description="Kendine tarihli hatırlatıcı oluştur.")
+    async def remind(interaction:discord.Interaction,mesaj:str,tarih:str):
+        try: due=datetime.fromisoformat(tarih.replace("Z","+00:00"))
+        except ValueError: return await interaction.response.send_message("ISO tarih kullan: 2026-12-04T18:30+04:00",ephemeral=True)
+        if due.tzinfo is None or due<=datetime.now(timezone.utc):
+            return await interaction.response.send_message("Gelecekte ve saat dilimi içeren bir tarih gir.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mt_reminders(guild_id,user_id,channel_id,body,due_at) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id or 0,interaction.user.id,interaction.channel_id,mesaj[:500],due))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"⏰ Hatırlatıcı #{rid} kaydedildi: {due.isoformat()}",ephemeral=True)
+
+    @group.command(name="hatirlatmalar",description="Bekleyen hatırlatıcılarını listeler.")
+    async def reminders(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,body,due_at FROM mt_reminders WHERE user_id=%s AND sent=FALSE AND due_at>NOW() ORDER BY due_at LIMIT 15",(interaction.user.id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bekleyen hatırlatıcın yok.",ephemeral=True)
+        text="\n".join(f"• #{rid} — {body} ({due.isoformat()})" for rid,body,due in rows)
+        await interaction.response.send_message("⏰ **Hatırlatıcıların**\n"+text,ephemeral=True)
+
+    @group.command(name="hatirlat_sil",description="Bir hatırlatıcıyı sil.")
+    async def reminder_delete(interaction:discord.Interaction,hatirlatma_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM mt_reminders WHERE id=%s AND user_id=%s RETURNING id",(hatirlatma_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Hatırlatıcı silindi." if row else "Hatırlatıcı bulunamadı.",ephemeral=True)
+
+    @group.command(name="not_ekle",description="Kişisel not kaydet.")
+    async def note_add(interaction:discord.Interaction,baslik:str,icerik:str):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mt_notes(guild_id,user_id,title,body) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id or 0,interaction.user.id,baslik[:80],icerik[:3000]))
+            nid=cur.fetchone()[0]
+        await interaction.response.send_message(f"📝 Notun kaydedildi. Not numarası: #{nid}",ephemeral=True)
+
+    @group.command(name="notlarim",description="Kayıtlı notlarını listeler.")
+    async def notes(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,updated_at FROM mt_notes WHERE user_id=%s AND guild_id=%s ORDER BY updated_at DESC LIMIT 20",(interaction.user.id,interaction.guild_id or 0))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz notun yok.",ephemeral=True)
+        await interaction.response.send_message("📝 **Notların**\n"+"\n".join(f"• #{i} — {t} ({d:%d.%m.%Y})" for i,t,d in rows),ephemeral=True)
+
+    @group.command(name="not_oku",description="Bir notun içeriğini görüntüler.")
+    async def note_read(interaction:discord.Interaction,not_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,body FROM mt_notes WHERE id=%s AND user_id=%s AND guild_id=%s",(not_id,interaction.user.id,interaction.guild_id or 0))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Not bulunamadı.",ephemeral=True)
+        await interaction.response.send_message(f"**{row[0]}**\n{row[1]}",ephemeral=True)
+
+    @group.command(name="not_sil",description="Bir kişisel notu sil.")
+    async def note_delete(interaction:discord.Interaction,not_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM mt_notes WHERE id=%s AND user_id=%s AND guild_id=%s RETURNING id",(not_id,interaction.user.id,interaction.guild_id or 0))
+            row=cur.fetchone()
+        await interaction.response.send_message("Not silindi." if row else "Not bulunamadı.",ephemeral=True)
+
+    @group.command(name="gorev_ekle",description="Kişisel yapılacaklar listene görev ekle.")
+    async def task_add(interaction:discord.Interaction,gorev:str):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mt_tasks(guild_id,user_id,body) VALUES(%s,%s,%s) RETURNING id",(interaction.guild_id or 0,interaction.user.id,gorev[:300]))
+            tid=cur.fetchone()[0]
+        await interaction.response.send_message(f"✅ Görev eklendi: #{tid}",ephemeral=True)
+
+    @group.command(name="gorevlerim",description="Tamamlanmamış görevlerini listeler.")
+    async def tasks(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,body FROM mt_tasks WHERE guild_id=%s AND user_id=%s AND done=FALSE ORDER BY id LIMIT 20",(interaction.guild_id or 0,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık görevin yok.",ephemeral=True)
+        await interaction.response.send_message("📋 **Görevlerin**\n"+"\n".join(f"• #{i} — {b}" for i,b in rows),ephemeral=True)
+
+    @group.command(name="gorev_tamamla",description="Bir görevi tamamlandı olarak işaretle.")
+    async def task_done(interaction:discord.Interaction,gorev_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE mt_tasks SET done=TRUE WHERE id=%s AND user_id=%s AND guild_id=%s AND done=FALSE RETURNING id",(gorev_id,interaction.user.id,interaction.guild_id or 0))
+            row=cur.fetchone()
+        await interaction.response.send_message("🎉 Görev tamamlandı." if row else "Açık görev bulunamadı.",ephemeral=True)
+
+    @group.command(name="geri_bildirim",description="Bot geliştiricilerine geri bildirim gönder.")
+    async def feedback(interaction:discord.Interaction,kategori:str,mesaj:str):
+        allowed={"hata","onerı","fikir","diger"}
+        key=kategori.casefold()
+        if key not in allowed: return await interaction.response.send_message("Kategori: hata, onerı, fikir veya diger.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO mt_feedback(guild_id,user_id,category,body) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id or 0,interaction.user.id,key,mesaj[:1200]))
+            fid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Teşekkürler! Geri bildirimin #{fid} numarasıyla kaydedildi.",ephemeral=True)
+
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: personal_hub.py =====
+"""Kisisel topluluk merkezi: ekonomi, gunluk odul, dukkan ve profil unvanlari.
+Bu modul mevcut db_cursor context manager'i ile PostgreSQL kullanir.
+"""
+import random
+from datetime import datetime, timezone
+import discord
+from discord import app_commands
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS hub_wallets (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    coins BIGINT NOT NULL DEFAULT 0 CHECK (coins >= 0),
+    total_earned BIGINT NOT NULL DEFAULT 0,
+    daily_at TIMESTAMPTZ,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS hub_items (
+    guild_id BIGINT NOT NULL,
+    item_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price BIGINT NOT NULL CHECK (price >= 0),
+    role_id BIGINT,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (guild_id, item_key)
+);
+CREATE TABLE IF NOT EXISTS hub_inventory (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    item_key TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    purchased_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (guild_id, user_id, item_key)
+);
+CREATE TABLE IF NOT EXISTS hub_profiles (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    about TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT 'default',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS hub_transfers (
+    id BIGSERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    sender_id BIGINT NOT NULL,
+    receiver_id BIGINT NOT NULL,
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_wallet_rank ON hub_wallets(guild_id, coins DESC);
+CREATE INDEX IF NOT EXISTS idx_hub_inventory_user ON hub_inventory(guild_id, user_id);
+"""
+
+
+def _ensure(db_cursor):
+    with db_cursor() as (_, cur):
+        cur.execute(SCHEMA)
+
+
+def _money(value):
+    return f"{int(value):,}".replace(",", ".")
+
+
+def _wallet(db_cursor, guild_id, user_id):
+    with db_cursor() as (_, cur):
+        cur.execute(
+            "INSERT INTO hub_wallets(guild_id,user_id) VALUES(%s,%s) "
+            "ON CONFLICT DO NOTHING", (guild_id, user_id)
+        )
+        cur.execute(
+            "SELECT coins,total_earned,daily_at FROM hub_wallets "
+            "WHERE guild_id=%s AND user_id=%s", (guild_id, user_id)
+        )
+        return cur.fetchone()
+
+
+def register_personal_hub(tree, client, db_cursor):
+    _ensure(db_cursor)
+
+    @tree.command(name="cuzdan", description="Sunucu içindeki jeton bakiyeni gösterir.")
+    async def cuzdan(interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        row = _wallet(db_cursor, interaction.guild_id, interaction.user.id)
+        await interaction.response.send_message(
+            f"💰 **{interaction.user.display_name}**\nBakiye: **{_money(row[0])}** jeton\n"
+            f"Toplam kazanılan: {_money(row[1])} jeton", ephemeral=True
+        )
+
+    @tree.command(name="gunluk", description="24 saatte bir günlük jeton ödülünü al.")
+    async def gunluk(interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        _wallet(db_cursor, interaction.guild_id, interaction.user.id)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "UPDATE hub_wallets SET coins=coins+100,total_earned=total_earned+100,daily_at=NOW() "
+                "WHERE guild_id=%s AND user_id=%s AND (daily_at IS NULL OR daily_at < NOW()-INTERVAL '24 hours') "
+                "RETURNING coins", (interaction.guild_id, interaction.user.id)
+            )
+            result = cur.fetchone()
+        if not result:
+            return await interaction.response.send_message("Günlük ödülünü zaten aldın. 24 saat dolunca tekrar dene.", ephemeral=True)
+        await interaction.response.send_message(
+            f"🎁 100 jeton kazandın! Yeni bakiyen: **{_money(result[0])}**", ephemeral=True
+        )
+
+    @tree.command(name="dukkan", description="Sunucu jeton dükkanındaki ürünleri gösterir.")
+    async def dukkan(interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "SELECT item_key,title,description,price FROM hub_items "
+                "WHERE guild_id=%s AND active=TRUE ORDER BY price ASC LIMIT 20",
+                (interaction.guild_id,)
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return await interaction.response.send_message("Dükkan henüz boş. Yönetici ürün ekleyebilir.", ephemeral=True)
+        embed = discord.Embed(title="🛍️ Sunucu Dükkanı", color=discord.Color.blurple())
+        for key, title, desc, price in rows:
+            embed.add_field(name=f"{title} · {_money(price)} jeton", value=f"{desc or 'Açıklama yok'}\nÜrün kodu: `{key}`", inline=False)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @tree.command(name="urunekle", description="Dükkana yeni ürün ekler (Yönetici).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def urunekle(interaction: discord.Interaction, kod: str, ad: str, fiyat: app_commands.Range[int, 1, 100000000], aciklama: str = ""):
+        kod = kod.strip().lower()
+        if not kod.replace("_", "").replace("-", "").isalnum() or len(kod) > 32:
+            return await interaction.response.send_message("Ürün kodu harf, rakam, tire veya alt çizgi içermeli (en fazla 32 karakter).", ephemeral=True)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "INSERT INTO hub_items(guild_id,item_key,title,description,price) VALUES(%s,%s,%s,%s,%s) "
+                "ON CONFLICT(guild_id,item_key) DO UPDATE SET title=EXCLUDED.title,description=EXCLUDED.description,price=EXCLUDED.price,active=TRUE",
+                (interaction.guild_id, kod, ad[:80], aciklama[:300], fiyat)
+            )
+        await interaction.response.send_message(f"✅ **{ad[:80]}** dükkana eklendi.", ephemeral=True)
+
+    @tree.command(name="satinal", description="Dükkandaki bir ürünü jetonla satın alır.")
+    async def satinal(interaction: discord.Interaction, urun_kodu: str):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        _wallet(db_cursor, interaction.guild_id, interaction.user.id)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "SELECT price,title FROM hub_items WHERE guild_id=%s AND item_key=%s AND active=TRUE",
+                (interaction.guild_id, urun_kodu.lower())
+            )
+            item = cur.fetchone()
+            if not item:
+                return await interaction.response.send_message("Bu ürün bulunamadı.", ephemeral=True)
+            price, title = item
+            cur.execute(
+                "UPDATE hub_wallets SET coins=coins-%s WHERE guild_id=%s AND user_id=%s AND coins >= %s RETURNING coins",
+                (price, interaction.guild_id, interaction.user.id, price)
+            )
+            balance = cur.fetchone()
+            if not balance:
+                return await interaction.response.send_message("Bu ürünü almak için yeterli jetonun yok.", ephemeral=True)
+            cur.execute(
+                "INSERT INTO hub_inventory(guild_id,user_id,item_key) VALUES(%s,%s,%s) "
+                "ON CONFLICT(guild_id,user_id,item_key) DO UPDATE SET quantity=hub_inventory.quantity+1,purchased_at=NOW()",
+                (interaction.guild_id, interaction.user.id, urun_kodu.lower())
+            )
+        await interaction.response.send_message(f"🛒 **{title}** satın alındı. Kalan bakiye: {_money(balance[0])}", ephemeral=True)
+
+    @tree.command(name="envanter", description="Satın aldığın sunucu ürünlerini listeler.")
+    async def envanter(interaction: discord.Interaction, uye: discord.Member = None):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        target = uye or interaction.user
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "SELECT i.item_key,h.title,i.quantity FROM hub_inventory i "
+                "LEFT JOIN hub_items h ON h.guild_id=i.guild_id AND h.item_key=i.item_key "
+                "WHERE i.guild_id=%s AND i.user_id=%s ORDER BY i.purchased_at DESC LIMIT 25",
+                (interaction.guild_id, target.id)
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return await interaction.response.send_message(f"{target.display_name} için envanter boş.", ephemeral=True)
+        lines = [f"• **{title or key}** × {qty}" for key, title, qty in rows]
+        await interaction.response.send_message(f"🎒 **{target.display_name} envanteri**\n" + "\n".join(lines), ephemeral=True)
+
+    @tree.command(name="jetongonder", description="Başka bir üyeye jeton gönderir.")
+    async def jetongonder(interaction: discord.Interaction, uye: discord.Member, miktar: app_commands.Range[int, 1, 1000000]):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        if uye.bot or uye.id == interaction.user.id:
+            return await interaction.response.send_message("Kendine veya botlara jeton gönderemezsin.", ephemeral=True)
+        _wallet(db_cursor, interaction.guild_id, interaction.user.id)
+        _wallet(db_cursor, interaction.guild_id, uye.id)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "UPDATE hub_wallets SET coins=coins-%s WHERE guild_id=%s AND user_id=%s AND coins >= %s RETURNING coins",
+                (miktar, interaction.guild_id, interaction.user.id, miktar)
+            )
+            sender = cur.fetchone()
+            if not sender:
+                return await interaction.response.send_message("Yeterli jetonun yok.", ephemeral=True)
+            cur.execute(
+                "UPDATE hub_wallets SET coins=coins+%s,total_earned=total_earned+%s WHERE guild_id=%s AND user_id=%s",
+                (miktar, miktar, interaction.guild_id, uye.id)
+            )
+            cur.execute(
+                "INSERT INTO hub_transfers(guild_id,sender_id,receiver_id,amount) VALUES(%s,%s,%s,%s)",
+                (interaction.guild_id, interaction.user.id, uye.id, miktar)
+            )
+        await interaction.response.send_message(f"💸 {uye.mention} kullanıcısına {_money(miktar)} jeton gönderdin.")
+
+    @tree.command(name="jetonsiralama", description="Sunucunun jeton zenginlerini listeler.")
+    async def jetonsiralama(interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "SELECT user_id,coins FROM hub_wallets WHERE guild_id=%s ORDER BY coins DESC LIMIT 10",
+                (interaction.guild_id,)
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return await interaction.response.send_message("Henüz ekonomi verisi yok.", ephemeral=True)
+        lines = []
+        for pos, (uid, coins) in enumerate(rows, 1):
+            member = interaction.guild.get_member(uid)
+            name = member.display_name if member else f"Üye {uid}"
+            lines.append(f"**{pos}.** {name} — {_money(coins)} jeton")
+        embed = discord.Embed(title="🏆 Jeton Sıralaması", description="\n".join(lines), color=discord.Color.gold())
+        await interaction.response.send_message(embed=embed)
+
+    @tree.command(name="profilduzenle", description="Profil açıklamanı veya unvanını ayarlar.")
+    async def profilduzenle(interaction: discord.Interaction, unvan: str = "", hakkinda: str = ""):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        title = unvan.strip()[:40]
+        about = hakkinda.strip()[:180]
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "INSERT INTO hub_profiles(guild_id,user_id,title,about) VALUES(%s,%s,%s,%s) "
+                "ON CONFLICT(guild_id,user_id) DO UPDATE SET title=EXCLUDED.title,about=EXCLUDED.about,updated_at=NOW()",
+                (interaction.guild_id, interaction.user.id, title, about)
+            )
+        await interaction.response.send_message("✅ Profilin güncellendi.", ephemeral=True)
+
+    @tree.command(name="profilim", description="Sunucu kişisel profil kartını gösterir.")
+    async def profilim(interaction: discord.Interaction, uye: discord.Member = None):
+        if not interaction.guild:
+            return await interaction.response.send_message("Bu komut sunucuda kullanılabilir.", ephemeral=True)
+        target = uye or interaction.user
+        wallet = _wallet(db_cursor, interaction.guild_id, target.id)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "SELECT title,about FROM hub_profiles WHERE guild_id=%s AND user_id=%s",
+                (interaction.guild_id, target.id)
+            )
+            profile = cur.fetchone()
+        title, about = profile if profile else ("", "")
+        embed = discord.Embed(title=f"👤 {target.display_name}", description=about or "Henüz açıklama eklenmemiş.", color=discord.Color.blurple())
+        embed.add_field(name="Unvan", value=title or "Yok", inline=True)
+        embed.add_field(name="Jeton", value=_money(wallet[0]), inline=True)
+        embed.set_thumbnail(url=target.display_avatar.url)
+        embed.set_footer(text=f"Üye ID: {target.id}")
+        await interaction.response.send_message(embed=embed)
+
+    @tree.command(name="jetonbonus", description="Sunucu etkinliği için yönetici jeton bonusu verir.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def jetonbonus(interaction: discord.Interaction, uye: discord.Member, miktar: app_commands.Range[int, 1, 50000], sebep: str = "Etkinlik ödülü"):
+        _wallet(db_cursor, interaction.guild_id, uye.id)
+        with db_cursor() as (_, cur):
+            cur.execute(
+                "UPDATE hub_wallets SET coins=coins+%s,total_earned=total_earned+%s WHERE guild_id=%s AND user_id=%s RETURNING coins",
+                (miktar, miktar, interaction.guild_id, uye.id)
+            )
+            balance = cur.fetchone()[0]
+        await interaction.response.send_message(f"🎉 {uye.mention} kullanıcısına {_money(miktar)} jeton verildi. Sebep: {sebep[:120]}. Yeni bakiye: {_money(balance)}")
+
+    return True
+
+
+# ===== INLINE: poll_admin.py =====
+"""Extra poll management subcommands for the existing poll group."""
+import discord
+from discord import app_commands
+def register_poll_admin(tree,client,db_cursor):
+    group=tree.get_command("anket")
+    if group is None: raise RuntimeError("anket komut grubu bulunamadı")
+    @group.command(name="oyum",description="Bir anketteki mevcut oyunu göster.")
+    async def my_vote(interaction:discord.Interaction,anket_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT v.option_index,p.options,p.question FROM ce_votes v JOIN ce_polls p ON p.id=v.poll_id WHERE v.poll_id=%s AND v.user_id=%s AND p.guild_id=%s",(anket_id,interaction.user.id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Bu ankette henüz oyun yok.",ephemeral=True)
+        await interaction.response.send_message(f"**{row[2]}**\nOyun: {row[1][row[0]]}",ephemeral=True)
+    @group.command(name="sil",description="Kendi anketini sil.")
+    async def delete_poll(interaction:discord.Interaction,anket_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM ce_polls WHERE id=%s AND guild_id=%s AND (owner_id=%s OR %s=TRUE) RETURNING id",(anket_id,interaction.guild_id,interaction.user.id,interaction.user.guild_permissions.manage_guild))
+            row=cur.fetchone()
+        await interaction.response.send_message("Anket silindi." if row else "Anket bulunamadı veya yetkin yok.",ephemeral=True)
+    @group.command(name="oylarim",description="Bir anketteki toplam oy sayını göster.")
+    async def vote_count(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM ce_votes v JOIN ce_polls p ON p.id=v.poll_id WHERE p.guild_id=%s AND v.user_id=%s",(interaction.guild_id,interaction.user.id))
+            count=cur.fetchone()[0]
+        await interaction.response.send_message(f"Bu sunucuda toplam **{count}** anket oyun var.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: poll_scheduler.py =====
+"""Automatic poll closing and final result publishing."""
+import asyncio
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS ps_close_log(poll_id BIGINT PRIMARY KEY,closed_at TIMESTAMPTZ DEFAULT NOW(),result_message_id BIGINT);
+"""
+def register_poll_scheduler(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_ready")
+    async def _start_poll_scheduler():
+        if getattr(client,"_poll_scheduler_started",False): return
+        client._poll_scheduler_started=True
+        async def worker():
+            await client.wait_until_ready()
+            while not client.is_closed():
+                try:
+                    with db_cursor() as (_,cur):
+                        cur.execute("SELECT p.id,p.guild_id,p.channel_id,p.message_id,p.question,p.options FROM ce_polls p LEFT JOIN ps_close_log l ON l.poll_id=p.id WHERE p.closed=FALSE AND p.closes_at IS NOT NULL AND p.closes_at<=NOW() AND l.poll_id IS NULL ORDER BY p.closes_at LIMIT 25 FOR UPDATE OF p SKIP LOCKED")
+                        rows=cur.fetchall()
+                        for row in rows:
+                            cur.execute("UPDATE ce_polls SET closed=TRUE WHERE id=%s",(row[0],))
+                            cur.execute("INSERT INTO ps_close_log(poll_id) VALUES(%s) ON CONFLICT DO NOTHING",(row[0],))
+                    for pid,gid,cid,mid,question,options in rows:
+                        channel=client.get_channel(cid)
+                        if channel is None: continue
+                        with db_cursor() as (_,cur):
+                            cur.execute("SELECT option_index,COUNT(*) FROM ce_votes WHERE poll_id=%s GROUP BY option_index",(pid,))
+                            counts=dict(cur.fetchall())
+                        total=sum(counts.values())
+                        lines=[f"{index+1}. {option}: {counts.get(index,0)} oy" for index,option in enumerate(options)]
+                        embed=discord.Embed(title=f"📊 Anket sona erdi: {question}",description="\n".join(lines),color=discord.Color.gold())
+                        embed.set_footer(text=f"Toplam {total} oy")
+                        try:
+                            message=await channel.send(embed=embed)
+                            with db_cursor() as (_,cur): cur.execute("UPDATE ps_close_log SET result_message_id=%s WHERE poll_id=%s",(message.id,pid))
+                        except (discord.Forbidden,discord.HTTPException): pass
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError: raise
+                except Exception as exc:
+                    print(f"[poll scheduler] {type(exc).__name__}")
+                    await asyncio.sleep(30)
+        client.loop.create_task(worker())
+    return True
+
+
+# ===== INLINE: role_panels.py =====
+"""Persistent self-service role panel management."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS rp_panels(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,channel_id BIGINT NOT NULL,message_id BIGINT,title TEXT NOT NULL,description TEXT NOT NULL,created_by BIGINT NOT NULL,active BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS rp_options(panel_id BIGINT NOT NULL REFERENCES rp_panels(id) ON DELETE CASCADE,role_id BIGINT NOT NULL,label TEXT NOT NULL,emoji TEXT,PRIMARY KEY(panel_id,role_id));
+"""
+def register_role_panels(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("ozelrol")
+    if group is None: raise RuntimeError("ozelrol grubu bulunamadı")
+    @group.command(name="panel_olustur",description="Seçilebilir roller için kalıcı panel oluştur.")
+    @app_commands.checks.has_permissions(manage_roles=True)
+    async def create_panel(interaction:discord.Interaction,kanal:discord.TextChannel,baslik:str,aciklama:str):
+        if not kanal.permissions_for(interaction.guild.me).send_messages:
+            return await interaction.response.send_message("Botun bu kanala mesaj gönderme izni yok.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO rp_panels(guild_id,channel_id,title,description,created_by) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,kanal.id,baslik[:100],aciklama[:800],interaction.user.id))
+            panel_id=cur.fetchone()[0]
+        embed=discord.Embed(title=baslik[:100],description=aciklama[:800],color=discord.Color.blurple())
+        embed.set_footer(text=f"Rol paneli #{panel_id} • Yönetici rol ekleyebilir")
+        message=await kanal.send(embed=embed)
+        with db_cursor() as (_,cur): cur.execute("UPDATE rp_panels SET message_id=%s WHERE id=%s",(message.id,panel_id))
+        await interaction.response.send_message(f"Panel oluşturuldu: #{panel_id}",ephemeral=True)
+    @group.command(name="panel_rol_ekle",description="Bir panele seçilebilir rol ekle.")
+    @app_commands.checks.has_permissions(manage_roles=True)
+    async def add_panel_role(interaction:discord.Interaction,panel_id:int,rol:discord.Role,etiket:str,emoji:str=""):
+        if not rol_is_assignable(interaction.guild,rol):
+            return await interaction.response.send_message("Bot bu rolü yönetemiyor.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id FROM rp_panels WHERE id=%s AND guild_id=%s AND active=TRUE",(panel_id,interaction.guild_id))
+            if not cur.fetchone(): return await interaction.response.send_message("Panel bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO rp_options(panel_id,role_id,label,emoji) VALUES(%s,%s,%s,%s) ON CONFLICT(panel_id,role_id) DO UPDATE SET label=EXCLUDED.label,emoji=EXCLUDED.emoji",(panel_id,rol.id,etiket[:80],emoji[:20] or None))
+        await interaction.response.send_message("Rol panele eklendi.",ephemeral=True)
+    @group.command(name="panel_yenile",description="Paneli rol seçenekleriyle güncelle.")
+    @app_commands.checks.has_permissions(manage_roles=True)
+    async def refresh_panel(interaction:discord.Interaction,panel_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT channel_id,message_id,title,description FROM rp_panels WHERE id=%s AND guild_id=%s AND active=TRUE",(panel_id,interaction.guild_id))
+            panel=cur.fetchone()
+            cur.execute("SELECT role_id,label,emoji FROM rp_options WHERE panel_id=%s ORDER BY label",(panel_id,))
+            options=cur.fetchall()
+        if not panel: return await interaction.response.send_message("Panel bulunamadı.",ephemeral=True)
+        channel_id,message_id,title,description=panel
+        channel=client.get_channel(channel_id)
+        if not channel: return await interaction.response.send_message("Panel kanalı bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=title,description=description,color=discord.Color.blurple())
+        for role_id,label,emoji in options:
+            role=interaction.guild.get_role(role_id)
+            embed.add_field(name=f"{emoji or '🎨'} {label}",value=role.mention if role else "Rol artık mevcut değil.",inline=True)
+        try:
+            message=await channel.fetch_message(message_id)
+            await message.edit(embed=embed)
+        except discord.HTTPException:
+            return await interaction.response.send_message("Panel mesajı güncellenemedi.",ephemeral=True)
+        await interaction.response.send_message("Panel güncellendi.",ephemeral=True)
+    return True
+
+def rol_is_assignable(guild,role):
+    me=guild.me
+    return bool(me and me.guild_permissions.manage_roles and role<me.top_role and not role.managed and not role.is_default())
+
+
+# ===== INLINE: server_config.py =====
+"""Typed per-guild feature settings with defaults and validation."""
+import json
+import re
+from dataclasses import dataclass
+
+DDL="""
+CREATE TABLE IF NOT EXISTS bot_guild_settings(
+ guild_id BIGINT NOT NULL,setting_key TEXT NOT NULL,setting_value JSONB NOT NULL,
+ updated_by BIGINT,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY(guild_id,setting_key)
+);
+CREATE INDEX IF NOT EXISTS bot_guild_settings_updated ON bot_guild_settings(updated_at DESC);
+"""
+@dataclass(frozen=True)
+class SettingSpec:
+    key:str
+    default:object
+    kind:type
+    description:str
+    minimum:object=None
+    maximum:object=None
+
+SPECS={
+ "language":SettingSpec("language","tr",str,"Sunucu dili"),
+ "timezone":SettingSpec("timezone","UTC",str,"Sunucu saat dilimi"),
+ "welcome_enabled":SettingSpec("welcome_enabled",False,bool,"Hoş geldin mesajları"),
+ "welcome_channel_id":SettingSpec("welcome_channel_id",None,int,"Hoş geldin kanalı"),
+ "welcome_message":SettingSpec("welcome_message","Hoş geldin {user}!",str,"Hoş geldin metni"),
+ "birthday_enabled":SettingSpec("birthday_enabled",False,bool,"Doğum günü duyuruları"),
+ "birthday_channel_id":SettingSpec("birthday_channel_id",None,int,"Doğum günü kanalı"),
+ "event_reminders":SettingSpec("event_reminders",True,bool,"Etkinlik hatırlatmaları"),
+ "economy_enabled":SettingSpec("economy_enabled",True,bool,"Jeton ekonomisi"),
+ "reputation_enabled":SettingSpec("reputation_enabled",True,bool,"İtibar sistemi"),
+ "profile_cards_enabled":SettingSpec("profile_cards_enabled",True,bool,"Profil kartları"),
+ "anonymous_suggestions":SettingSpec("anonymous_suggestions",False,bool,"Anonim öneriler"),
+ "daily_reward":SettingSpec("daily_reward",100,int,"Günlük jeton ödülü",0,100000),
+ "message_reward":SettingSpec("message_reward",1,int,"Mesaj başına jeton",0,1000),
+ "voice_reward_per_minute":SettingSpec("voice_reward_per_minute",1,int,"Ses dakikası ödülü",0,1000),
+ "suggestion_channel_id":SettingSpec("suggestion_channel_id",None,int,"Öneri kanalı"),
+ "announcement_channel_id":SettingSpec("announcement_channel_id",None,int,"Duyuru kanalı"),
+ "log_channel_id":SettingSpec("log_channel_id",None,int,"İşlem günlüğü kanalı"),
+}
+def ensure_schema(db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+def validate_value(spec,value):
+    if value is None:
+        if spec.default is None: return None
+        raise ValueError(f"{spec.key} boş olamaz.")
+    if spec.kind is bool:
+        if isinstance(value,bool): return value
+        if str(value).lower() in {"true","1","yes","on","evet"}: return True
+        if str(value).lower() in {"false","0","no","off","hayir"}: return False
+        raise ValueError("Boolean değer bekleniyor.")
+    if spec.kind is int:
+        result=int(value)
+        if spec.minimum is not None and result<spec.minimum: raise ValueError("Değer alt sınırın altında.")
+        if spec.maximum is not None and result>spec.maximum: raise ValueError("Değer üst sınırı aşıyor.")
+        return result
+    result=str(value).strip()
+    if len(result)>1000: raise ValueError("Ayar değeri çok uzun.")
+    if spec.key=="language" and not re.fullmatch(r"[a-z]{2}(-[a-z]{2})?",result): raise ValueError("Dil kodu geçersiz.")
+    if spec.key=="timezone" and not re.fullmatch(r"[A-Za-z0-9_+./-]{1,64}",result): raise ValueError("Saat dilimi geçersiz.")
+    return result
+def get_setting(db_cursor,guild_id,key):
+    spec=SPECS.get(key)
+    if not spec: raise KeyError(key)
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT setting_value FROM bot_guild_settings WHERE guild_id=%s AND setting_key=%s",(int(guild_id),key))
+        row=cur.fetchone()
+    if not row: return spec.default
+    raw=row[0]
+    if isinstance(raw,str):
+        try: raw=json.loads(raw)
+        except ValueError: pass
+    return validate_value(spec,raw)
+def set_setting(db_cursor,guild_id,key,value,actor_id=None):
+    spec=SPECS.get(key)
+    if not spec: raise KeyError(key)
+    clean=validate_value(spec,value)
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO bot_guild_settings(guild_id,setting_key,setting_value,updated_by) VALUES(%s,%s,%s::jsonb,%s) ON CONFLICT(guild_id,setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_by=EXCLUDED.updated_by,updated_at=NOW() RETURNING updated_at",(int(guild_id),key,json.dumps(clean,ensure_ascii=False),actor_id))
+        return cur.fetchone()[0]
+def reset_setting(db_cursor,guild_id,key):
+    if key not in SPECS: raise KeyError(key)
+    with db_cursor() as (_,cur):
+        cur.execute("DELETE FROM bot_guild_settings WHERE guild_id=%s AND setting_key=%s RETURNING setting_key",(int(guild_id),key))
+        return cur.fetchone() is not None
+def get_all_settings(db_cursor,guild_id):
+    values={key:spec.default for key,spec in SPECS.items()}
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT setting_key,setting_value FROM bot_guild_settings WHERE guild_id=%s",(int(guild_id),))
+        rows=cur.fetchall()
+    for key,value in rows:
+        if key in SPECS:
+            if isinstance(value,str):
+                try: value=json.loads(value)
+                except ValueError: pass
+            try: values[key]=validate_value(SPECS[key],value)
+            except (ValueError,TypeError): continue
+    return values
+def export_settings(db_cursor,guild_id):
+    return {"guild_id":int(guild_id),"settings":get_all_settings(db_cursor,guild_id)}
+def import_settings(db_cursor,guild_id,payload,actor_id=None):
+    if not isinstance(payload,dict) or not isinstance(payload.get("settings"),dict): raise ValueError("Ayar paketi biçimi geçersiz.")
+    updated=[]
+    for key,value in payload["settings"].items():
+        if key not in SPECS: continue
+        set_setting(db_cursor,guild_id,key,value,actor_id)
+        updated.append(key)
+    return updated
+def describe_settings():
+    return [{"key":spec.key,"default":spec.default,"type":spec.kind.__name__,"description":spec.description} for spec in SPECS.values()]
+def settings_summary(db_cursor,guild_id):
+    values=get_all_settings(db_cursor,guild_id)
+    return {key:{"value":value,"description":SPECS[key].description} for key,value in values.items()}
+
+
+# ===== INLINE: server_dashboard.py =====
+"""Interactive dashboard summaries built from existing bot data."""
+import discord
+from discord import app_commands
+def register_server_dashboard(tree,client,db_cursor):
+    group=tree.get_command("istatistik")
+    if group is None: raise RuntimeError("istatistik komut grubu bulunamadı")
+    @group.command(name="ozet",description="Sunucu etkinlik ve ekonomi özetini göster.")
+    async def overview(interaction:discord.Interaction):
+        guild=interaction.guild
+        if guild is None: return await interaction.response.send_message("Sunucuda kullanılabilir.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COALESCE(SUM(message_count),0) FROM si_message_daily WHERE guild_id=%s AND day>=CURRENT_DATE-6",(guild.id,))
+            msg_count,weekly_messages=cur.fetchone()
+            cur.execute("SELECT COUNT(*),COALESCE(SUM(total_seconds),0) FROM vr_totals WHERE guild_id=%s",(guild.id,))
+            voice_users,voice_seconds=cur.fetchone()
+            cur.execute("SELECT COUNT(*) FROM hub_wallets WHERE guild_id=%s",(guild.id,))
+            wallet_users=cur.fetchone()[0]
+            cur.execute("SELECT COALESCE(SUM(coins),0) FROM hub_wallets WHERE guild_id=%s",(guild.id,))
+            total_coins=cur.fetchone()[0]
+        embed=discord.Embed(title=f"📊 {guild.name} topluluk özeti",color=discord.Color.blurple())
+        embed.add_field(name="Üye",value=str(guild.member_count or len(guild.members)),inline=True)
+        embed.add_field(name="Son 7 gün mesaj",value=f"{weekly_messages:,}".replace(",","."),inline=True)
+        embed.add_field(name="Ses kaydı olan üye",value=str(voice_users),inline=True)
+        embed.add_field(name="Toplam kayıtlı ses",value=f"{voice_seconds//3600} saat",inline=True)
+        embed.add_field(name="Ekonomi kullanıcısı",value=str(wallet_users),inline=True)
+        embed.add_field(name="Dolaşımdaki jeton",value=f"{total_coins:,}".replace(",","."),inline=True)
+        embed.set_thumbnail(url=guild.icon.url if guild.icon else interaction.client.user.display_avatar.url)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="komutlar",description="Botun kayıtlı üst seviye komutlarını listeler.")
+    async def command_catalog(interaction:discord.Interaction):
+        commands=sorted(interaction.client.tree.get_commands(),key=lambda command:command.name)
+        lines=[]
+        for command in commands:
+            description=getattr(command,"description","") or "Açıklama yok"
+            lines.append(f"• /{command.name} — {description[:90]}")
+        embed=discord.Embed(title=f"🤖 Komut kataloğu ({len(commands)})",description="\n".join(lines[:50]),color=discord.Color.blurple())
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="botdurum",description="Bot bağlantı ve veritabanı durumunu göster.")
+    async def bot_status(interaction:discord.Interaction):
+        import time
+        started=time.perf_counter()
+        try:
+            with db_cursor() as (_,cur): cur.execute("SELECT 1")
+            db_ok=True
+        except Exception: db_ok=False
+        db_ms=(time.perf_counter()-started)*1000
+        embed=discord.Embed(title="🩺 Bot durum raporu",color=discord.Color.green() if db_ok else discord.Color.red())
+        embed.add_field(name="Gateway",value="Hazır" if client.is_ready() else "Bağlanıyor")
+        embed.add_field(name="Gecikme",value=f"{client.latency*1000:.0f} ms")
+        embed.add_field(name="Veritabanı",value="Bağlı" if db_ok else "Hata")
+        embed.add_field(name="DB sorgusu",value=f"{db_ms:.1f} ms")
+        embed.add_field(name="Sunucu sayısı",value=str(len(client.guilds)))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    return True
+
+
+# ===== INLINE: server_faq.py =====
+"""Guild FAQ entries with searchable answers."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS sf_faq(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,created_by BIGINT NOT NULL,updated_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS sf_faq_search ON sf_faq(guild_id);
+"""
+def register_server_faq(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("sablon")
+    if group is None: raise RuntimeError("sablon grubu bulunamadı")
+    @group.command(name="sss_ekle",description="Sunucu sık sorulan sorularına kayıt ekle.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def add(interaction:discord.Interaction,soru:str,cevap:str):
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO sf_faq(guild_id,question,answer,created_by) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,soru[:180],cevap[:1500],interaction.user.id))
+            faq_id=cur.fetchone()[0]
+        await interaction.response.send_message(f"SSS kaydı eklendi: #{faq_id}",ephemeral=True)
+    @group.command(name="sss",description="Sunucunun sık sorulan sorularında ara.")
+    async def search(interaction:discord.Interaction,kelime:str=""):
+        with db_cursor() as (_,cur):
+            if kelime:
+                term="%"+kelime.replace("%","").replace("_","")[:60]+"%"
+                cur.execute("SELECT id,question,answer FROM sf_faq WHERE guild_id=%s AND (question ILIKE %s OR answer ILIKE %s) ORDER BY id DESC LIMIT 10",(interaction.guild_id,term,term))
+            else:
+                cur.execute("SELECT id,question,answer FROM sf_faq WHERE guild_id=%s ORDER BY id DESC LIMIT 10",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen SSS kaydı yok.",ephemeral=True)
+        embed=discord.Embed(title="❓ Sık sorulan sorular",color=discord.Color.blurple())
+        for faq_id,question,answer in rows: embed.add_field(name=f"#{faq_id} {question}",value=answer,inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sss_sil",description="Bir SSS kaydını sil.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def delete(interaction:discord.Interaction,sss_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM sf_faq WHERE id=%s AND guild_id=%s RETURNING id",(sss_id,interaction.guild_id))
+            row=cur.fetchone()
+        await interaction.response.send_message("SSS kaydı silindi." if row else "Kayıt bulunamadı.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: server_insights.py =====
+"""Server insight dashboards and opt-in member statistics."""
+from datetime import datetime, timezone, timedelta
+import discord
+from discord import app_commands
+
+DDL="""
+CREATE TABLE IF NOT EXISTS si_message_daily(
+ guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,day DATE NOT NULL,
+ message_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild_id,user_id,day)
+);
+CREATE TABLE IF NOT EXISTS si_voice_daily(
+ guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,day DATE NOT NULL,
+ seconds BIGINT NOT NULL DEFAULT 0,PRIMARY KEY(guild_id,user_id,day)
+);
+CREATE TABLE IF NOT EXISTS si_optouts(
+ guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY(guild_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS si_msg_day ON si_message_daily(guild_id,day);
+CREATE INDEX IF NOT EXISTS si_voice_day ON si_voice_daily(guild_id,day);
+"""
+
+def register_server_insights(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="istatistik",description="Sunucu ve üye etkinlik raporları")
+
+    @group.command(name="sunucu",description="Sunucuya ait genel bilgileri göster.")
+    async def server(interaction:discord.Interaction):
+        g=interaction.guild
+        if not g: return await interaction.response.send_message("Sunucuda kullanılabilir.",ephemeral=True)
+        embed=discord.Embed(title=f"📈 {g.name} sunucu özeti",color=discord.Color.blurple())
+        embed.add_field(name="Üyeler",value=str(g.member_count or len(g.members)),inline=True)
+        embed.add_field(name="Kanallar",value=str(len(g.channels)),inline=True)
+        embed.add_field(name="Roller",value=str(len(g.roles)),inline=True)
+        embed.add_field(name="Emojiler",value=str(len(g.emojis)),inline=True)
+        embed.add_field(name="Oluşturulma",value=discord.utils.format_dt(g.created_at,style="D"),inline=True)
+        embed.add_field(name="Boost",value=f"Seviye {g.premium_tier} · {g.premium_subscription_count or 0} boost",inline=True)
+        if g.icon: embed.set_thumbnail(url=g.icon.url)
+        await interaction.response.send_message(embed=embed)
+
+    @group.command(name="kanallar",description="Kanal türlerine göre sunucu dağılımını göster.")
+    async def channels(interaction:discord.Interaction):
+        g=interaction.guild
+        if not g: return await interaction.response.send_message("Sunucuda kullanılabilir.",ephemeral=True)
+        counts={}
+        for channel in g.channels:
+            key=str(channel.type)
+            counts[key]=counts.get(key,0)+1
+        lines=[f"• {name}: **{count}**" for name,count in sorted(counts.items())]
+        await interaction.response.send_message("🗂️ **Kanal dağılımı**\n"+"\n".join(lines),ephemeral=True)
+
+    @group.command(name="roller",description="Sunucudaki en kalabalık rolleri listeler.")
+    async def roles(interaction:discord.Interaction):
+        g=interaction.guild
+        if not g: return await interaction.response.send_message("Sunucuda kullanılabilir.",ephemeral=True)
+        rows=sorted(((r,len(r.members)) for r in g.roles if not r.is_default()),key=lambda x:x[1],reverse=True)[:12]
+        if not rows: return await interaction.response.send_message("Listelenecek rol yok.",ephemeral=True)
+        await interaction.response.send_message("🎭 **Rol dağılımı**\n"+"\n".join(f"• {role.mention}: {count}" for role,count in rows),ephemeral=True)
+
+    @group.command(name="katilim",description="Üyenin sunucuya katılım ve hesap yaşını göster.")
+    async def join_info(interaction:discord.Interaction,uye:discord.Member=None):
+        member=uye or interaction.user
+        if not isinstance(member,discord.Member):
+            return await interaction.response.send_message("Üye bilgisi alınamadı.",ephemeral=True)
+        embed=discord.Embed(title=f"👋 {member.display_name}",color=member.color)
+        embed.add_field(name="Sunucuya katılım",value=discord.utils.format_dt(member.joined_at,style="R") if member.joined_at else "Bilinmiyor")
+        embed.add_field(name="Hesap oluşturma",value=discord.utils.format_dt(member.created_at,style="R"))
+        embed.add_field(name="Rol sayısı",value=str(max(0,len(member.roles)-1)))
+        embed.set_thumbnail(url=member.display_avatar.url)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+
+    @group.command(name="gizlilik",description="İstatistik kayıtlarından çık veya tekrar katıl.")
+    async def privacy(interaction:discord.Interaction,tercih:str):
+        if tercih not in {"katil","cik"}:
+            return await interaction.response.send_message("Tercih katil veya cik olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            if tercih=="cik":
+                cur.execute("INSERT INTO si_optouts(guild_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(interaction.guild_id,interaction.user.id))
+            else:
+                cur.execute("DELETE FROM si_optouts WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+        await interaction.response.send_message("İstatistik tercihin güncellendi.",ephemeral=True)
+
+    @group.command(name="aktiflik",description="Son 7 günün kayıtlı mesaj aktivitesini özetle.")
+    async def activity(interaction:discord.Interaction,uye:discord.Member=None):
+        target=uye or interaction.user
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COALESCE(SUM(message_count),0) FROM si_message_daily WHERE guild_id=%s AND user_id=%s AND day>=CURRENT_DATE-6",(interaction.guild_id,target.id))
+            count=cur.fetchone()[0]
+        await interaction.response.send_message(f"📊 {target.mention} için son 7 günde kaydedilen mesaj: **{count}**",ephemeral=True)
+
+    @client.listen("on_message")
+    async def _record_server_insights_message(message):
+        await record_message(db_cursor, message)
+
+    tree.add_command(group)
+    return True
+
+async def record_message(db_cursor,message):
+    if not message.guild or message.author.bot: return False
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT 1 FROM si_optouts WHERE guild_id=%s AND user_id=%s",(message.guild.id,message.author.id))
+        if cur.fetchone(): return False
+        cur.execute("INSERT INTO si_message_daily(guild_id,user_id,day,message_count) VALUES(%s,%s,CURRENT_DATE,1) ON CONFLICT(guild_id,user_id,day) DO UPDATE SET message_count=si_message_daily.message_count+1",(message.guild.id,message.author.id))
+    return True
+
+async def record_voice_seconds(db_cursor,guild_id,user_id,seconds):
+    if seconds<=0: return False
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT 1 FROM si_optouts WHERE guild_id=%s AND user_id=%s",(guild_id,user_id))
+        if cur.fetchone(): return False
+        cur.execute("INSERT INTO si_voice_daily(guild_id,user_id,day,seconds) VALUES(%s,%s,CURRENT_DATE,%s) ON CONFLICT(guild_id,user_id,day) DO UPDATE SET seconds=si_voice_daily.seconds+EXCLUDED.seconds",(guild_id,user_id,int(seconds)))
+    return True
+
+
+# ===== INLINE: server_resources.py =====
+"""Shared resource directory for useful server links and documents."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS sr_resources(id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,title TEXT NOT NULL,url TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',category TEXT NOT NULL DEFAULT 'Genel',created_by BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS sr_resources_category ON sr_resources(guild_id,category);
+"""
+def register_server_resources(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("sablon")
+    if group is None: raise RuntimeError("sablon grubu bulunamadı")
+    @group.command(name="kaynak_ekle",description="Sunucunun ortak kaynak listesine bağlantı ekle.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def add(interaction:discord.Interaction,baslik:str,url:str,kategori:str="Genel",aciklama:str=""):
+        if not url.startswith(("https://","http://")): return await interaction.response.send_message("Geçerli bir URL gir.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO sr_resources(guild_id,title,url,description,category,created_by) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,baslik[:100],url[:1000],aciklama[:300],kategori[:40],interaction.user.id))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Kaynak eklendi: #{rid}",ephemeral=True)
+    @group.command(name="kaynaklar",description="Ortak kaynak listesini görüntüle.")
+    async def list_resources(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori:
+                cur.execute("SELECT id,title,url,description,category FROM sr_resources WHERE guild_id=%s AND category ILIKE %s ORDER BY id DESC LIMIT 20",(interaction.guild_id,"%"+kategori[:40]+"%"))
+            else:
+                cur.execute("SELECT id,title,url,description,category FROM sr_resources WHERE guild_id=%s ORDER BY category,title LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Kaynak bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title="📚 Sunucu kaynakları",color=discord.Color.blurple())
+        for rid,title,url,desc,cat in rows: embed.add_field(name=f"#{rid} {title} · {cat}",value=f"{desc}\n{url}",inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    return True
+
+
+# ===== INLINE: server_templates.py =====
+"""Reusable server message templates and announcement composer."""
+import discord
+from discord import app_commands
+DDL="CREATE TABLE IF NOT EXISTS st_templates(guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,template_key TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,updated_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,owner_id,template_key));"
+def register_server_templates(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=app_commands.Group(name="sablon",description="Tekrar kullanılabilir mesaj şablonları")
+    @group.command(name="kaydet",description="Mesaj şablonu kaydet.")
+    async def save(interaction:discord.Interaction,anahtar:str,baslik:str,metin:str):
+        key=anahtar.strip().lower()
+        if not key.replace("_","").isalnum() or len(key)>30: return await interaction.response.send_message("Anahtar harf, rakam ve alt çizgiden oluşmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO st_templates(guild_id,owner_id,template_key,title,body) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,owner_id,template_key) DO UPDATE SET title=EXCLUDED.title,body=EXCLUDED.body,updated_at=NOW()",(interaction.guild_id or 0,interaction.user.id,key,baslik[:120],metin[:3000]))
+        await interaction.response.send_message(f"Şablon {key} kaydedildi.",ephemeral=True)
+    @group.command(name="liste",description="Kayıtlı mesaj şablonlarını listele.")
+    async def list_templates(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT template_key,title FROM st_templates WHERE guild_id=%s AND owner_id=%s ORDER BY template_key",(interaction.guild_id or 0,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Kayıtlı şablon yok.",ephemeral=True)
+        await interaction.response.send_message("Şablonların\n"+"\n".join(f"• {k} — {t}" for k,t in rows),ephemeral=True)
+    @group.command(name="goster",description="Şablon içeriğini göster.")
+    async def show_template(interaction:discord.Interaction,anahtar:str):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,body FROM st_templates WHERE guild_id=%s AND owner_id=%s AND template_key=%s",(interaction.guild_id or 0,interaction.user.id,anahtar.lower()))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Şablon bulunamadı.",ephemeral=True)
+        await interaction.response.send_message(f"**{row[0]}**\n{row[1]}",ephemeral=True)
+    @group.command(name="sil",description="Bir mesaj şablonunu sil.")
+    async def delete_template(interaction:discord.Interaction,anahtar:str):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM st_templates WHERE guild_id=%s AND owner_id=%s AND template_key=%s RETURNING template_key",(interaction.guild_id or 0,interaction.user.id,anahtar.lower()))
+            row=cur.fetchone()
+        await interaction.response.send_message("Şablon silindi." if row else "Şablon bulunamadı.",ephemeral=True)
+    @group.command(name="duyuru",description="Bir kanala embed duyurusu gönder.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def announce(interaction:discord.Interaction,kanal:discord.TextChannel,baslik:str,metin:str):
+        perms=kanal.permissions_for(interaction.guild.me)
+        if not perms.send_messages or not perms.embed_links: return await interaction.response.send_message("Botun bu kanalda mesaj ve embed izni yok.",ephemeral=True)
+        embed=discord.Embed(title=baslik[:256],description=metin[:4000],color=discord.Color.blurple())
+        embed.set_footer(text=f"{interaction.guild.name} • Duyuru")
+        await kanal.send(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+        await interaction.response.send_message(f"Duyuru {kanal.mention} kanalına gönderildi.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: voice_cards.py =====
+"""Custom member card settings and stat aggregation."""
+import discord
+from discord import app_commands
+DDL="""
+CREATE TABLE IF NOT EXISTS vc_card_settings(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,background_url TEXT,color INTEGER NOT NULL DEFAULT 5793266,title TEXT NOT NULL DEFAULT '',updated_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,user_id));
+"""
+def register_voice_cards(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    group=tree.get_command("istatistik")
+    if group is None: raise RuntimeError("istatistik komut grubu bulunamadı")
+    @group.command(name="karttema",description="Kişisel istatistik kartının renk ve arka planını ayarla.")
+    async def card_theme(interaction:discord.Interaction,renk:str="#5865F2",arka_plan:str="",unvan:str=""):
+        raw=renk.strip().lstrip("#")
+        try:
+            if len(raw)!=6: raise ValueError()
+            color=int(raw,16)
+        except ValueError: return await interaction.response.send_message("Renk #RRGGBB biçiminde olmalı.",ephemeral=True)
+        if arka_plan and not arka_plan.startswith(("https://","http://")):
+            return await interaction.response.send_message("Arka plan bağlantısı http veya https olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO vc_card_settings(guild_id,user_id,background_url,color,title) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET background_url=EXCLUDED.background_url,color=EXCLUDED.color,title=EXCLUDED.title,updated_at=NOW()",(interaction.guild_id,interaction.user.id,arka_plan[:1000] or None,color,unvan[:40]))
+        await interaction.response.send_message("Kart teman kaydedildi.",ephemeral=True)
+    @group.command(name="kartim",description="Kişisel aktivite kartını göster.")
+    async def card(interaction:discord.Interaction,uye:discord.Member=None):
+        target=uye or interaction.user
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COALESCE(message_count,0) FROM si_message_daily WHERE guild_id=%s AND user_id=%s AND day>=CURRENT_DATE-29",(interaction.guild_id,target.id))
+            message_rows=cur.fetchall()
+            cur.execute("SELECT COALESCE(total_seconds,0) FROM vr_totals WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,target.id))
+            voice=cur.fetchone()
+            cur.execute("SELECT title,color FROM vc_card_settings WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,target.id))
+            settings=cur.fetchone()
+        messages=sum(row[0] for row in message_rows)
+        seconds=voice[0] if voice else 0
+        title,color=settings if settings else ("",0x5865F2)
+        embed=discord.Embed(title=f"🏅 {target.display_name} {title}".strip(),color=discord.Color(color))
+        embed.set_thumbnail(url=target.display_avatar.url)
+        embed.add_field(name="Son 30 gün mesaj",value=f"{messages:,}".replace(",","."),inline=True)
+        embed.add_field(name="Toplam ses",value=f"{seconds//3600} saat {(seconds%3600)//60} dakika",inline=True)
+        embed.set_footer(text="İstatistik kartı • Kayıtlı veriler")
+        await interaction.response.send_message(embed=embed)
+    @group.command(name="karttemasifirla",description="Kart temanı varsayılana döndür.")
+    async def reset_card(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM vc_card_settings WHERE guild_id=%s AND user_id=%s RETURNING user_id",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message("Kart teman sıfırlandı." if row else "Özel teman zaten yok.",ephemeral=True)
+    return True
+
+
+# ===== INLINE: voice_rewards.py =====
+"""Voice session accounting, opt-out and voice activity rankings."""
+from datetime import datetime, timezone
+import discord
+from discord import app_commands
+
+DDL="""
+CREATE TABLE IF NOT EXISTS vr_sessions(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,channel_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL,PRIMARY KEY(guild_id,user_id));
+CREATE TABLE IF NOT EXISTS vr_totals(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,total_seconds BIGINT NOT NULL DEFAULT 0,sessions BIGINT NOT NULL DEFAULT 0,last_seen TIMESTAMPTZ,PRIMARY KEY(guild_id,user_id));
+CREATE TABLE IF NOT EXISTS vr_optouts(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,PRIMARY KEY(guild_id,user_id));
+CREATE INDEX IF NOT EXISTS vr_rank ON vr_totals(guild_id,total_seconds DESC);
+"""
+def register_voice_rewards(tree,client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @tree.command(name="sesprofil",description="Ses kanalı toplam süreni göster.")
+    async def voice_profile(interaction:discord.Interaction,uye:discord.Member=None):
+        target=uye or interaction.user
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT total_seconds,sessions,last_seen FROM vr_totals WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,target.id))
+            row=cur.fetchone()
+            cur.execute("SELECT joined_at FROM vr_sessions WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,target.id))
+            active=cur.fetchone()
+        total=int(row[0]) if row else 0
+        if active: total+=max(0,int((datetime.now(timezone.utc)-active[0]).total_seconds()))
+        hours,rem=divmod(total,3600); minutes=rem//60
+        embed=discord.Embed(title=f"🎙️ {target.display_name} ses profili",color=discord.Color.blurple())
+        embed.add_field(name="Toplam süre",value=f"{hours} saat {minutes} dakika")
+        embed.add_field(name="Oturum",value=str(row[1] if row else 0))
+        embed.add_field(name="Durum",value="Şu anda ses kanalında" if active else "Ses kanalında değil")
+        if row and row[2]: embed.add_field(name="Son aktivite",value=discord.utils.format_dt(row[2],style="R"),inline=False)
+        embed.set_thumbnail(url=target.display_avatar.url)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @tree.command(name="seslider",description="Sunucunun ses süresi sıralamasını göster.")
+    async def voice_leaderboard(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,total_seconds FROM vr_totals WHERE guild_id=%s ORDER BY total_seconds DESC LIMIT 10",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz ses istatistiği yok.",ephemeral=True)
+        lines=[]
+        for pos,(uid,seconds) in enumerate(rows,1):
+            member=interaction.guild.get_member(uid)
+            label=member.display_name if member else f"Üye {uid}"
+            h,m=divmod(int(seconds)//60,60)
+            lines.append(f"{pos}. {label} — {h}s {m}dk")
+        await interaction.response.send_message("🎧 **Ses sıralaması**\n"+"\n".join(lines))
+    @tree.command(name="sesgizlilik",description="Ses süresi kaydını aç veya kapat.")
+    async def voice_privacy(interaction:discord.Interaction,tercih:str):
+        if tercih not in {"ac","kapat"}: return await interaction.response.send_message("Tercih ac veya kapat olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            if tercih=="kapat":
+                cur.execute("INSERT INTO vr_optouts(guild_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(interaction.guild_id,interaction.user.id))
+                cur.execute("DELETE FROM vr_sessions WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            else: cur.execute("DELETE FROM vr_optouts WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+        await interaction.response.send_message("Ses gizlilik tercihin güncellendi.",ephemeral=True)
+    @client.listen("on_voice_state_update")
+    async def on_voice_state_update(member,before,after):
+        if member.bot or not member.guild: return
+        old=before.channel.id if before.channel else None
+        new=after.channel.id if after.channel else None
+        if old==new: return
+        now=datetime.now(timezone.utc)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM vr_optouts WHERE guild_id=%s AND user_id=%s",(member.guild.id,member.id))
+            if cur.fetchone(): return
+            if old:
+                cur.execute("SELECT joined_at FROM vr_sessions WHERE guild_id=%s AND user_id=%s",(member.guild.id,member.id))
+                session=cur.fetchone()
+                if session:
+                    seconds=max(0,int((now-session[0]).total_seconds()))
+                    cur.execute("INSERT INTO vr_totals(guild_id,user_id,total_seconds,sessions,last_seen) VALUES(%s,%s,%s,1,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET total_seconds=vr_totals.total_seconds+EXCLUDED.total_seconds,sessions=vr_totals.sessions+1,last_seen=EXCLUDED.last_seen",(member.guild.id,member.id,seconds,now))
+                cur.execute("DELETE FROM vr_sessions WHERE guild_id=%s AND user_id=%s",(member.guild.id,member.id))
+            if new:
+                cur.execute("INSERT INTO vr_sessions(guild_id,user_id,channel_id,joined_at) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET channel_id=EXCLUDED.channel_id,joined_at=EXCLUDED.joined_at",(member.guild.id,member.id,new,now))
+    return True
+
+
+# ===== INLINE: welcome_system.py =====
+"""Configurable welcome and farewell announcements."""
+import discord
+DDL="""
+CREATE TABLE IF NOT EXISTS ws_config(guild_id BIGINT PRIMARY KEY,welcome_channel_id BIGINT,farewell_channel_id BIGINT,welcome_enabled BOOLEAN NOT NULL DEFAULT FALSE,farewell_enabled BOOLEAN NOT NULL DEFAULT FALSE,welcome_text TEXT NOT NULL DEFAULT 'Hoş geldin {user}!',farewell_text TEXT NOT NULL DEFAULT 'Görüşürüz {user}.');
+CREATE TABLE IF NOT EXISTS ws_join_history(guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(guild_id,user_id));
+"""
+def register_welcome_system(client,db_cursor):
+    with db_cursor() as (_,cur): cur.execute(DDL)
+    @client.listen("on_member_join")
+    async def _welcome_member(member):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT welcome_channel_id,welcome_enabled,welcome_text FROM ws_config WHERE guild_id=%s",(member.guild.id,))
+            config=cur.fetchone()
+            cur.execute("INSERT INTO ws_join_history(guild_id,user_id) VALUES(%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET joined_at=NOW()",(member.guild.id,member.id))
+        if not config or not config[1] or not config[0]: return
+        channel=client.get_channel(config[0])
+        if channel is None: return
+        message=(config[2] or "Hoş geldin {user}!").replace("{user}",member.mention).replace("{server}",member.guild.name[:100]).replace("{count}",str(member.guild.member_count or 0))
+        embed=discord.Embed(description=message[:1800],color=discord.Color.green())
+        embed.set_thumbnail(url=member.display_avatar.url)
+        try: await channel.send(embed=embed,allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
+        except (discord.Forbidden,discord.HTTPException): pass
+    @client.listen("on_member_remove")
+    async def _farewell_member(member):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT farewell_channel_id,farewell_enabled,farewell_text FROM ws_config WHERE guild_id=%s",(member.guild.id,))
+            config=cur.fetchone()
+        if not config or not config[1] or not config[0]: return
+        channel=client.get_channel(config[0])
+        if channel is None: return
+        message=(config[2] or "Görüşürüz {user}.").replace("{user}",member.display_name[:80]).replace("{server}",member.guild.name[:100]).replace("{count}",str(member.guild.member_count or 0))
+        try: await channel.send(message,allowed_mentions=discord.AllowedMentions.none())
+        except (discord.Forbidden,discord.HTTPException): pass
+    return True
+def set_welcome_config(db_cursor,guild_id,channel_id,enabled,message=None):
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO ws_config(guild_id,welcome_channel_id,welcome_enabled,welcome_text) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id) DO UPDATE SET welcome_channel_id=EXCLUDED.welcome_channel_id,welcome_enabled=EXCLUDED.welcome_enabled,welcome_text=EXCLUDED.welcome_text",(guild_id,channel_id,bool(enabled),(message or "Hoş geldin {user}!")[:1800]))
+def set_farewell_config(db_cursor,guild_id,channel_id,enabled,message=None):
+    with db_cursor() as (_,cur):
+        cur.execute("INSERT INTO ws_config(guild_id,farewell_channel_id,farewell_enabled,farewell_text) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id) DO UPDATE SET farewell_channel_id=EXCLUDED.farewell_channel_id,farewell_enabled=EXCLUDED.farewell_enabled,farewell_text=EXCLUDED.farewell_text",(guild_id,channel_id,bool(enabled),(message or "Görüşürüz {user}.")[:1800]))
+def get_welcome_config(db_cursor,guild_id):
+    with db_cursor() as (_,cur):
+        cur.execute("SELECT welcome_channel_id,farewell_channel_id,welcome_enabled,farewell_enabled,welcome_text,farewell_text FROM ws_config WHERE guild_id=%s",(guild_id,))
+        return cur.fetchone()
+
+
+# ============================================================
+# MODULER OZELLIKLERIN TEK DOSYADAN KAYDI
+# ============================================================
+
+# Temel komut gruplari once kaydedilir.
+register_achievement_commands(tree, client, db_cursor)
+register_personal_hub(tree, client, db_cursor)
+register_community_events(tree, client, db_cursor)
+register_member_tools(tree, client, db_cursor)
+register_game_center(tree, client, db_cursor)
+register_server_insights(tree, client, db_cursor)
+register_member_collection(tree, client, db_cursor)
+register_custom_roles(tree, client, db_cursor)
+register_server_templates(tree, client, db_cursor)
+register_voice_rewards(tree, client, db_cursor)
+register_creator_market(tree, client, db_cursor)
+register_community_reputation(tree, client, db_cursor)
+
+# Mevcut komut gruplarinin alt ozellikleri.
+register_event_rsvp(tree, client, db_cursor)
+register_poll_admin(tree, client, db_cursor)
+register_market_tools(tree, client, db_cursor)
+register_voice_cards(tree, client, db_cursor)
+register_daily_quests(tree, client, db_cursor)
+register_server_dashboard(tree, client, db_cursor)
+register_game_extensions(tree, client, db_cursor)
+register_analytics_extensions(tree, client, db_cursor)
+register_economy_extensions(tree, client, db_cursor)
+register_event_tools_extensions(tree, client, db_cursor)
+register_archive_extensions(tree, client, db_cursor)
+register_member_preferences(tree, client, db_cursor)
+register_role_panels(tree, client, db_cursor)
+register_server_faq(tree, client, db_cursor)
+register_server_resources(tree, client, db_cursor)
+register_member_notifications(tree, client, db_cursor)
+register_event_attendance(tree, client, db_cursor)
+register_member_badges(tree, client, db_cursor)
+register_community_clubs(tree, client, db_cursor)
+register_event_waitlist(tree, client, db_cursor)
+register_member_gallery(tree, client, db_cursor)
+register_member_favorites(tree, client, db_cursor)
+register_member_challenges(tree, client, db_cursor)
+
+# Arka plan gorevleri ve servisler.
+ensure_server_config_schema = ensure_schema
+ensure_server_config_schema(db_cursor)
+register_background_automation(client, db_cursor)
+register_poll_scheduler(client, db_cursor)
+register_birthday_announcer(client, db_cursor)
+register_guild_digest(client, db_cursor)
+register_welcome_system(client, db_cursor)
+register_member_milestones(client, db_cursor)
+register_automation_engine(client, db_cursor)
+register_community_reactions(client, db_cursor)
+register_member_streaks(client, db_cursor)
+register_observability(client, db_cursor)
+register_maintenance(client, db_cursor)
+register_command_audit(client, db_cursor)
+register_app_error_handler(tree)
+attach_metrics(client)
+
+# Tek dosya kullaniminda da yardimci API'ler global alanda kalir.
+translate = translate
+create_guild_backup = create_guild_backup
+serialize_backup = serialize_backup
+parse_backup = parse_backup
+restore_guild_backup = restore_guild_backup
+
 keep_alive()
 
 if __name__ == "__main__":
-   if not DISCORD_TOKEN:
-       print("HATA: Discord Token bulunamadı!")
-   else:
-       print("Bot başlatılıyor, 8 saniye bekleniyor (rate limit önlemi)...")
-       time.sleep(8)
-       client.run(DISCORD_TOKEN)
+    if not DISCORD_TOKEN:
+        print("HATA: Discord Token bulunamadi!")
+    else:
+        print("Bot baslatiliyor, 8 saniye bekleniyor (rate limit onlemi)...")
+        time.sleep(8)
+        client.run(DISCORD_TOKEN)
