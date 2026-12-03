@@ -4005,7 +4005,7 @@ def register_community_events(tree, client, db_cursor):
     with db_cursor() as (_, cur):
         cur.execute(DDL)
 
-    polls = app_commands.Group(name="anket", description="Topluluk anketleri")
+    polls = app_commands.Group(name="anketler", description="Topluluk anketleri")
     suggestions = app_commands.Group(name="onerim", description="Topluluk önerileri")
     birthdays = app_commands.Group(name="dogumgunu", description="Doğum günü kayıtları")
     events = app_commands.Group(name="etkinlik", description="Sunucu etkinlik takvimi")
@@ -9617,7 +9617,7 @@ def register_personal_hub(tree, client, db_cursor):
 import discord
 from discord import app_commands
 def register_poll_admin(tree,client,db_cursor):
-    group=tree.get_command("anket")
+    group=tree.get_command("anketler")
     if group is None: raise RuntimeError("anket komut grubu bulunamadı")
     @group.command(name="oyum",description="Bir anketteki mevcut oyunu göster.")
     async def my_vote(interaction:discord.Interaction,anket_id:int):
