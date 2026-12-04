@@ -32,6 +32,10 @@ jobs:
           print("discord.Client.listen:", hasattr(discord.Client, "listen"))
           print("discord.Client.add_listener:", hasattr(discord.Client, "add_listener"))
           PY
+      - name: Verify Client listener compatibility
+        run: |
+          grep -q 'def _client_listen' main.py
+          ! grep -Eq '@client\\.listen\\(|client\\.add_listener\\(' main.py
       - name: Audit slash-command names
         run: |
           python - <<'PY'
