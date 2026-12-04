@@ -14770,6 +14770,58 @@ register_collaboration_board(tree,db_cursor)
 register_server_changelog(tree,db_cursor)
 
 
+
+# ===== INLINE: community_event_reviews.py =====
+"""Topluluk etkinlikleri için geri bildirim ve puan arşivi."""
+def register_community_event_reviews(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_event_reviews(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                event_title VARCHAR(120) NOT NULL,rating SMALLINT NOT NULL CHECK(rating BETWEEN 1 AND 5),
+                comment VARCHAR(700) NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS community_event_reviews_feed ON community_event_reviews(guild_id,event_title,created_at DESC);
+        """)
+    group=app_commands.Group(name="etkinlik_degerlendir",description="Topluluk etkinliklerine puan ve geri bildirim bırak")
+    @group.command(name="yaz",description="Katıldığın bir etkinliği değerlendir.")
+    async def event_review_add(interaction:discord.Interaction,etkinlik:str,puan:app_commands.Range[int,1,5],yorum:str=""):
+        title=" ".join(etkinlik.split()).strip()
+        if not title or len(title)>120 or len(yorum)>700: return await interaction.response.send_message("Etkinlik adı 1-120, yorum en fazla 700 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_event_reviews WHERE guild_id=%s AND user_id=%s AND created_at>NOW()-INTERVAL '1 day'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=10: return await interaction.response.send_message("Günde en fazla 10 etkinlik değerlendirebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_event_reviews(guild_id,user_id,event_title,rating,comment) VALUES(%s,%s,%s,%s,%s)",(interaction.guild_id,interaction.user.id,title,puan,(yorum or "")[:700]))
+        await interaction.response.send_message("Etkinlik değerlendirmen kaydedildi.",ephemeral=True)
+    @group.command(name="liste",description="Değerlendirilmiş etkinliklerin ortalama puanlarını göster.")
+    async def event_review_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT event_title,ROUND(AVG(rating)::numeric,1),COUNT(*) FROM community_event_reviews WHERE guild_id=%s GROUP BY event_title ORDER BY COUNT(*) DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz etkinlik değerlendirmesi yok.",ephemeral=True)
+        await interaction.response.send_message("Etkinlik değerlendirmeleri\n"+"\n".join(f"**{t}** · {avg}/5 · {n} değerlendirme" for t,avg,n in rows),ephemeral=True)
+    @group.command(name="yorumlar",description="Bir etkinliğe bırakılan yorumları göster.")
+    async def event_review_comments(interaction:discord.Interaction,etkinlik:str):
+        title=" ".join(etkinlik.split()).strip()
+        if not title or len(title)>120: return await interaction.response.send_message("Etkinlik adı 1-120 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,rating,comment,created_at FROM community_event_reviews WHERE guild_id=%s AND LOWER(event_title)=LOWER(%s) ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,title))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bu etkinlik için yorum yok.",ephemeral=True)
+        await interaction.response.send_message(f"**{title}** yorumları\n"+"\n\n".join(f"<@{u}> · {r}/5 · {d:%d.%m.%Y}\n{c or 'Yorum yok'}" for u,r,c,d in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sildikim",description="Kendi etkinlik değerlendirmeni sil.")
+    async def event_review_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_event_reviews WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Değerlendirme silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_community_event_reviews(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
