@@ -12778,6 +12778,218 @@ register_feedback_inbox(tree,db_cursor)
 register_daily_prompt(tree,db_cursor)
 
 
+
+# ===== INLINE: checklist_manager.py =====
+"""Kişisel kontrol listeleri ve madde takibi."""
+def register_checklist_manager(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_checklists(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS personal_checklist_items(
+                id BIGSERIAL PRIMARY KEY,checklist_id BIGINT NOT NULL REFERENCES personal_checklists(id) ON DELETE CASCADE,
+                body VARCHAR(300) NOT NULL,done BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),done_at TIMESTAMPTZ
+            );
+            CREATE INDEX IF NOT EXISTS personal_checklists_owner ON personal_checklists(guild_id,user_id,created_at DESC);
+        """)
+    group=app_commands.Group(name="listelerim",description="Kendi kontrol listelerini oluştur ve maddeleri işaretle")
+    @group.command(name="olustur",description="Yeni bir kontrol listesi oluştur.")
+    async def checklist_create(interaction:discord.Interaction,baslik:str):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120: return await interaction.response.send_message("Başlık 1-120 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_checklists WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=40: return await interaction.response.send_message("En fazla 40 liste oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_checklists(guild_id,user_id,title) VALUES(%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title))
+            lid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Kontrol listesi oluşturuldu. No: {lid}",ephemeral=True)
+    @group.command(name="liste",description="Kontrol listelerini göster.")
+    async def checklist_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT l.id,l.title,COUNT(i.id),COUNT(i.id) FILTER(WHERE i.done) FROM personal_checklists l LEFT JOIN personal_checklist_items i ON i.checklist_id=l.id WHERE l.guild_id=%s AND l.user_id=%s GROUP BY l.id ORDER BY l.created_at DESC LIMIT 30",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz kontrol listen yok.",ephemeral=True)
+        await interaction.response.send_message("Kontrol listelerin\n"+"\n".join(f"#{i} **{t}** · {done}/{total} tamamlandı" for i,t,total,done in rows),ephemeral=True)
+    @group.command(name="madde_ekle",description="Bir kontrol listesine madde ekle.")
+    async def checklist_item_add(interaction:discord.Interaction, liste_id:int, madde:str):
+        body=madde.strip()
+        if not body or len(body)>300: return await interaction.response.send_message("Madde 1-300 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id FROM personal_checklists WHERE id=%s AND guild_id=%s AND user_id=%s",(liste_id,interaction.guild_id,interaction.user.id))
+            if not cur.fetchone(): return await interaction.response.send_message("Liste bulunamadı.",ephemeral=True)
+            cur.execute("SELECT COUNT(*) FROM personal_checklist_items WHERE checklist_id=%s",(liste_id,))
+            if cur.fetchone()[0]>=100: return await interaction.response.send_message("Bir listede en fazla 100 madde olabilir.",ephemeral=True)
+            cur.execute("INSERT INTO personal_checklist_items(checklist_id,body) VALUES(%s,%s) RETURNING id",(liste_id,body))
+            item=cur.fetchone()[0]
+        await interaction.response.send_message(f"Madde eklendi. No: {item}",ephemeral=True)
+    @group.command(name="goster",description="Bir kontrol listesinin maddelerini göster.")
+    async def checklist_show(interaction:discord.Interaction,liste_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title FROM personal_checklists WHERE id=%s AND guild_id=%s AND user_id=%s",(liste_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Liste bulunamadı.",ephemeral=True)
+            cur.execute("SELECT id,body,done FROM personal_checklist_items WHERE checklist_id=%s ORDER BY id LIMIT 40",(liste_id,))
+            items=cur.fetchall()
+        await interaction.response.send_message(f"**{row[0]}**\n"+"\n".join(f"{'☑' if done else '☐'} #{i} {body}" for i,body,done in items) if items else f"**{row[0]}**\nHenüz madde yok.",ephemeral=True)
+    @group.command(name="isaretle",description="Bir maddeyi tamamlandı veya bekliyor olarak değiştir.")
+    async def checklist_toggle(interaction:discord.Interaction,madde_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_checklist_items i SET done=NOT done,done_at=CASE WHEN NOT done THEN NOW() ELSE NULL END FROM personal_checklists l WHERE i.id=%s AND l.id=i.checklist_id AND l.guild_id=%s AND l.user_id=%s RETURNING i.done",(madde_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        await interaction.response.send_message(("Madde tamamlandı." if row[0] else "Madde yeniden bekliyor.") if row else "Madde bulunamadı.",ephemeral=True)
+    @group.command(name="madde_sil",description="Bir kontrol listesi maddesini sil.")
+    async def checklist_item_delete(interaction:discord.Interaction,madde_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_checklist_items i USING personal_checklists l WHERE i.id=%s AND l.id=i.checklist_id AND l.guild_id=%s AND l.user_id=%s",(madde_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Madde silindi." if changed else "Madde bulunamadı.",ephemeral=True)
+    @group.command(name="sil",description="Kontrol listesini ve maddelerini sil.")
+    async def checklist_delete(interaction:discord.Interaction,liste_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_checklists WHERE id=%s AND guild_id=%s AND user_id=%s",(liste_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Liste silindi." if changed else "Liste bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: phrasebook.py =====
+"""Dil öğrenenler için kişisel ifade ve cümle defteri."""
+def register_phrasebook(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_phrases(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                phrase VARCHAR(300) NOT NULL,translation VARCHAR(500) NOT NULL,
+                language VARCHAR(40) NOT NULL DEFAULT '',example VARCHAR(500) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS personal_phrases_owner ON personal_phrases(guild_id,user_id,language);
+        """)
+    group=app_commands.Group(name="ifadelerim",description="Yabancı dil ifadelerini ve çevirilerini sakla")
+    @group.command(name="ekle",description="Yeni bir ifade ve çevirisini kaydet.")
+    async def phrase_add(interaction:discord.Interaction,ifade:str,ceviri:str,dil:str="",ornek:str=""):
+        phrase=ifade.strip(); translation=ceviri.strip()
+        if not phrase or len(phrase)>300 or not translation or len(translation)>500 or len(ornek)>500: return await interaction.response.send_message("İfade, çeviri veya örnek uzunluğu geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_phrases WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=300: return await interaction.response.send_message("En fazla 300 ifade saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_phrases(guild_id,user_id,phrase,translation,language,example) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,phrase,translation,(dil or "")[:40],(ornek or "")[:500]))
+            pid=cur.fetchone()[0]
+        await interaction.response.send_message(f"İfade kaydedildi. No: {pid}",ephemeral=True)
+    @group.command(name="liste",description="İfadelerini dile göre listele.")
+    async def phrase_list(interaction:discord.Interaction,dil:str=""):
+        with db_cursor() as (_,cur):
+            if dil.strip(): cur.execute("SELECT id,phrase,translation,language FROM personal_phrases WHERE guild_id=%s AND user_id=%s AND LOWER(language)=LOWER(%s) ORDER BY id DESC LIMIT 25",(interaction.guild_id,interaction.user.id,dil.strip()[:40]))
+            else: cur.execute("SELECT id,phrase,translation,language FROM personal_phrases WHERE guild_id=%s AND user_id=%s ORDER BY id DESC LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("İfade bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("İfade defterin\n"+"\n".join(f"#{i} **{p}** → {t} · {l or 'Dil yok'}" for i,p,t,l in rows),ephemeral=True)
+    @group.command(name="kart",description="Bir ifade kartının örnek cümlesini göster.")
+    async def phrase_card(interaction:discord.Interaction,ifade_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT phrase,translation,language,example FROM personal_phrases WHERE id=%s AND guild_id=%s AND user_id=%s",(ifade_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("İfade bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.teal())
+        embed.add_field(name="Dil",value=row[2] or "Belirtilmedi"); embed.add_field(name="Örnek",value=row[3] or "Yok",inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="ara",description="İfade veya çeviride arama yap.")
+    async def phrase_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,phrase,translation FROM personal_phrases WHERE guild_id=%s AND user_id=%s AND (phrase ILIKE %s OR translation ILIKE %s) ORDER BY id DESC LIMIT 15",(interaction.guild_id,interaction.user.id,f"%{term}%",f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen ifade yok.",ephemeral=True)
+        await interaction.response.send_message("İfade araması\n"+"\n".join(f"#{i} {p} → {t[:180]}" for i,p,t in rows),ephemeral=True)
+    @group.command(name="rastgele",description="İfade defterinden rastgele bir kart seç.")
+    async def phrase_random(interaction:discord.Interaction,dil:str=""):
+        with db_cursor() as (_,cur):
+            if dil.strip(): cur.execute("SELECT phrase,translation,language FROM personal_phrases WHERE guild_id=%s AND user_id=%s AND LOWER(language)=LOWER(%s) ORDER BY RANDOM() LIMIT 1",(interaction.guild_id,interaction.user.id,dil.strip()[:40]))
+            else: cur.execute("SELECT phrase,translation,language FROM personal_phrases WHERE guild_id=%s AND user_id=%s ORDER BY RANDOM() LIMIT 1",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Rastgele seçilecek ifade yok.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.teal())
+        embed.set_footer(text=row[2] or "Dil belirtilmedi")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sil",description="İfade kartını sil.")
+    async def phrase_delete(interaction:discord.Interaction,ifade_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_phrases WHERE id=%s AND guild_id=%s AND user_id=%s",(ifade_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("İfade silindi." if changed else "İfade bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: channel_bookmarks.py =====
+"""Kullanıcıların kanal ve mesaj bağlantılarını özel yer imlerine kaydetmesi."""
+def register_channel_bookmarks(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_bookmarks(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,url VARCHAR(1000) NOT NULL,note VARCHAR(300) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS personal_bookmarks_owner ON personal_bookmarks(guild_id,user_id,created_at DESC);
+        """)
+    group=app_commands.Group(name="yerimlerim",description="Discord kanal ve mesaj bağlantılarını kaydet")
+    @group.command(name="ekle",description="Bir Discord bağlantısını yer imlerine ekle.")
+    async def bookmark_add(interaction:discord.Interaction,baslik:str,url:str,not_:str=""):
+        import re
+        title=" ".join(baslik.split()).strip(); target=url.strip()
+        if not title or len(title)>120 or len(target)>1000 or not re.match(r"^https://(discord\.com|discordapp\.com)/",target,re.I): return await interaction.response.send_message("Başlık ve geçerli Discord bağlantısı gerekli.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_bookmarks WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=150: return await interaction.response.send_message("En fazla 150 yer imi saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_bookmarks(guild_id,user_id,title,url,note) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,target,(not_ or "")[:300]))
+            bid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Yer imi kaydedildi. No: {bid}",ephemeral=True)
+    @group.command(name="liste",description="Kaydettiğin yer imlerini listele.")
+    async def bookmark_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,url,note,created_at FROM personal_bookmarks WHERE guild_id=%s AND user_id=%s ORDER BY created_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Yer imi bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Yer imlerin\n"+"\n".join(f"#{i} **{t}** · <{u}>"+(f" · {n}" if n else "") for i,t,u,n,d in rows),ephemeral=True)
+    @group.command(name="detay",description="Bir yer iminin notunu ve tarihini görüntüle.")
+    async def bookmark_detail(interaction:discord.Interaction,yer_imi_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,url,note,created_at FROM personal_bookmarks WHERE id=%s AND guild_id=%s AND user_id=%s",(yer_imi_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Yer imi bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],url=row[1],description=row[2] or "Not yok.",color=discord.Color.blue())
+        embed.set_footer(text=row[3].strftime("%d.%m.%Y %H:%M"))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="ara",description="Yer imlerinde başlığa veya notlara göre ara.")
+    async def bookmark_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,url FROM personal_bookmarks WHERE guild_id=%s AND user_id=%s AND (title ILIKE %s OR note ILIKE %s) ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id,f"%{term}%",f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen yer imi yok.",ephemeral=True)
+        await interaction.response.send_message("Yer imi araması\n"+"\n".join(f"#{i} {t} · <{u}>" for i,t,u in rows),ephemeral=True)
+    @group.command(name="sil",description="Yer imini sil.")
+    async def bookmark_delete(interaction:discord.Interaction,yer_imi_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_bookmarks WHERE id=%s AND guild_id=%s AND user_id=%s",(yer_imi_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Yer imi silindi." if changed else "Yer imi bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_checklist_manager(tree,db_cursor)
+register_phrasebook(tree,db_cursor)
+register_channel_bookmarks(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
