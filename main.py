@@ -15065,8 +15065,9 @@ def register_expanded_001(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kitap kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15079,6 +15080,7 @@ def register_expanded_001(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15086,10 +15088,11 @@ def register_expanded_001(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15106,6 +15109,7 @@ def register_expanded_001(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15117,6 +15121,7 @@ def register_expanded_001(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15129,6 +15134,7 @@ def register_expanded_001(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15143,7 +15149,7 @@ def register_expanded_001(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15163,8 +15169,9 @@ def register_expanded_002(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir film arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15177,6 +15184,7 @@ def register_expanded_002(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15184,10 +15192,11 @@ def register_expanded_002(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15204,6 +15213,7 @@ def register_expanded_002(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15215,6 +15225,7 @@ def register_expanded_002(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15227,6 +15238,7 @@ def register_expanded_002(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15241,7 +15253,7 @@ def register_expanded_002(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15261,8 +15273,9 @@ def register_expanded_003(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir dizi arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15275,6 +15288,7 @@ def register_expanded_003(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15282,10 +15296,11 @@ def register_expanded_003(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15302,6 +15317,7 @@ def register_expanded_003(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15313,6 +15329,7 @@ def register_expanded_003(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15325,6 +15342,7 @@ def register_expanded_003(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15339,7 +15357,7 @@ def register_expanded_003(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15359,8 +15377,9 @@ def register_expanded_004(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir muzik kesfi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15373,6 +15392,7 @@ def register_expanded_004(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15380,10 +15400,11 @@ def register_expanded_004(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15400,6 +15421,7 @@ def register_expanded_004(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15411,6 +15433,7 @@ def register_expanded_004(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15423,6 +15446,7 @@ def register_expanded_004(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15437,7 +15461,7 @@ def register_expanded_004(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15457,8 +15481,9 @@ def register_expanded_005(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir podcast kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15471,6 +15496,7 @@ def register_expanded_005(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15478,10 +15504,11 @@ def register_expanded_005(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15498,6 +15525,7 @@ def register_expanded_005(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15509,6 +15537,7 @@ def register_expanded_005(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15521,6 +15550,7 @@ def register_expanded_005(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15535,7 +15565,7 @@ def register_expanded_005(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15555,8 +15585,9 @@ def register_expanded_006(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oyun kutuphanesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15569,6 +15600,7 @@ def register_expanded_006(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15576,10 +15608,11 @@ def register_expanded_006(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15596,6 +15629,7 @@ def register_expanded_006(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15607,6 +15641,7 @@ def register_expanded_006(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15619,6 +15654,7 @@ def register_expanded_006(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15633,7 +15669,7 @@ def register_expanded_006(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15653,8 +15689,9 @@ def register_expanded_007(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir anime kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15667,6 +15704,7 @@ def register_expanded_007(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15674,10 +15712,11 @@ def register_expanded_007(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15694,6 +15733,7 @@ def register_expanded_007(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15705,6 +15745,7 @@ def register_expanded_007(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15717,6 +15758,7 @@ def register_expanded_007(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15731,7 +15773,7 @@ def register_expanded_007(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15751,8 +15793,9 @@ def register_expanded_008(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir manga arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15765,6 +15808,7 @@ def register_expanded_008(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15772,10 +15816,11 @@ def register_expanded_008(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15792,6 +15837,7 @@ def register_expanded_008(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15803,6 +15849,7 @@ def register_expanded_008(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15815,6 +15862,7 @@ def register_expanded_008(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15829,7 +15877,7 @@ def register_expanded_008(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15849,8 +15897,9 @@ def register_expanded_009(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir gezi notlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15863,6 +15912,7 @@ def register_expanded_009(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15870,10 +15920,11 @@ def register_expanded_009(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15890,6 +15941,7 @@ def register_expanded_009(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15901,6 +15953,7 @@ def register_expanded_009(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -15913,6 +15966,7 @@ def register_expanded_009(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -15927,7 +15981,7 @@ def register_expanded_009(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -15947,8 +16001,9 @@ def register_expanded_010(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir yemek defteri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -15961,6 +16016,7 @@ def register_expanded_010(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -15968,10 +16024,11 @@ def register_expanded_010(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15988,6 +16045,7 @@ def register_expanded_010(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -15999,6 +16057,7 @@ def register_expanded_010(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16011,6 +16070,7 @@ def register_expanded_010(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16025,7 +16085,7 @@ def register_expanded_010(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16045,8 +16105,9 @@ def register_expanded_011(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kahve kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16059,6 +16120,7 @@ def register_expanded_011(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16066,10 +16128,11 @@ def register_expanded_011(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16086,6 +16149,7 @@ def register_expanded_011(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16097,6 +16161,7 @@ def register_expanded_011(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16109,6 +16174,7 @@ def register_expanded_011(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16123,7 +16189,7 @@ def register_expanded_011(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16143,8 +16209,9 @@ def register_expanded_012(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir fotograf arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16157,6 +16224,7 @@ def register_expanded_012(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16164,10 +16232,11 @@ def register_expanded_012(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16184,6 +16253,7 @@ def register_expanded_012(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16195,6 +16265,7 @@ def register_expanded_012(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16207,6 +16278,7 @@ def register_expanded_012(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16221,7 +16293,7 @@ def register_expanded_012(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16241,8 +16313,9 @@ def register_expanded_013(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir sanat atolyesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16255,6 +16328,7 @@ def register_expanded_013(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16262,10 +16336,11 @@ def register_expanded_013(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16282,6 +16357,7 @@ def register_expanded_013(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16293,6 +16369,7 @@ def register_expanded_013(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16305,6 +16382,7 @@ def register_expanded_013(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16319,7 +16397,7 @@ def register_expanded_013(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16339,8 +16417,9 @@ def register_expanded_014(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir tasarim fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16353,6 +16432,7 @@ def register_expanded_014(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16360,10 +16440,11 @@ def register_expanded_014(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16380,6 +16461,7 @@ def register_expanded_014(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16391,6 +16473,7 @@ def register_expanded_014(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16403,6 +16486,7 @@ def register_expanded_014(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16417,7 +16501,7 @@ def register_expanded_014(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16437,8 +16521,9 @@ def register_expanded_015(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir muzik yapimi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16451,6 +16536,7 @@ def register_expanded_015(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16458,10 +16544,11 @@ def register_expanded_015(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16478,6 +16565,7 @@ def register_expanded_015(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16489,6 +16577,7 @@ def register_expanded_015(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16501,6 +16590,7 @@ def register_expanded_015(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16515,7 +16605,7 @@ def register_expanded_015(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16535,8 +16625,9 @@ def register_expanded_016(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir yazarlik atolyesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16549,6 +16640,7 @@ def register_expanded_016(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16556,10 +16648,11 @@ def register_expanded_016(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16576,6 +16669,7 @@ def register_expanded_016(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16587,6 +16681,7 @@ def register_expanded_016(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16599,6 +16694,7 @@ def register_expanded_016(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16613,7 +16709,7 @@ def register_expanded_016(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16633,8 +16729,9 @@ def register_expanded_017(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir siir defteri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16647,6 +16744,7 @@ def register_expanded_017(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16654,10 +16752,11 @@ def register_expanded_017(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16674,6 +16773,7 @@ def register_expanded_017(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16685,6 +16785,7 @@ def register_expanded_017(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16697,6 +16798,7 @@ def register_expanded_017(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16711,7 +16813,7 @@ def register_expanded_017(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16731,8 +16833,9 @@ def register_expanded_018(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir bilim kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16745,6 +16848,7 @@ def register_expanded_018(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16752,10 +16856,11 @@ def register_expanded_018(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16772,6 +16877,7 @@ def register_expanded_018(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16783,6 +16889,7 @@ def register_expanded_018(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16795,6 +16902,7 @@ def register_expanded_018(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16809,7 +16917,7 @@ def register_expanded_018(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16829,8 +16937,9 @@ def register_expanded_019(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir teknoloji kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16843,6 +16952,7 @@ def register_expanded_019(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16850,10 +16960,11 @@ def register_expanded_019(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16870,6 +16981,7 @@ def register_expanded_019(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16881,6 +16993,7 @@ def register_expanded_019(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16893,6 +17006,7 @@ def register_expanded_019(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -16907,7 +17021,7 @@ def register_expanded_019(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -16927,8 +17041,9 @@ def register_expanded_020(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kodlama atolyesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -16941,6 +17056,7 @@ def register_expanded_020(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -16948,10 +17064,11 @@ def register_expanded_020(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16968,6 +17085,7 @@ def register_expanded_020(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -16979,6 +17097,7 @@ def register_expanded_020(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -16991,6 +17110,7 @@ def register_expanded_020(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17005,7 +17125,7 @@ def register_expanded_020(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17025,8 +17145,9 @@ def register_expanded_021(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir web gelistirme kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17039,6 +17160,7 @@ def register_expanded_021(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17046,10 +17168,11 @@ def register_expanded_021(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17066,6 +17189,7 @@ def register_expanded_021(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17077,6 +17201,7 @@ def register_expanded_021(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17089,6 +17214,7 @@ def register_expanded_021(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17103,7 +17229,7 @@ def register_expanded_021(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17123,8 +17249,9 @@ def register_expanded_022(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir python atolyesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17137,6 +17264,7 @@ def register_expanded_022(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17144,10 +17272,11 @@ def register_expanded_022(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17164,6 +17293,7 @@ def register_expanded_022(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17175,6 +17305,7 @@ def register_expanded_022(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17187,6 +17318,7 @@ def register_expanded_022(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17201,7 +17333,7 @@ def register_expanded_022(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17221,8 +17353,9 @@ def register_expanded_023(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oyun gelistirme kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17235,6 +17368,7 @@ def register_expanded_023(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17242,10 +17376,11 @@ def register_expanded_023(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17262,6 +17397,7 @@ def register_expanded_023(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17273,6 +17409,7 @@ def register_expanded_023(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17285,6 +17422,7 @@ def register_expanded_023(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17299,7 +17437,7 @@ def register_expanded_023(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17319,8 +17457,9 @@ def register_expanded_024(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir robotik kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17333,6 +17472,7 @@ def register_expanded_024(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17340,10 +17480,11 @@ def register_expanded_024(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17360,6 +17501,7 @@ def register_expanded_024(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17371,6 +17513,7 @@ def register_expanded_024(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17383,6 +17526,7 @@ def register_expanded_024(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17397,7 +17541,7 @@ def register_expanded_024(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17417,8 +17561,9 @@ def register_expanded_025(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir uzay kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17431,6 +17576,7 @@ def register_expanded_025(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17438,10 +17584,11 @@ def register_expanded_025(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17458,6 +17605,7 @@ def register_expanded_025(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17469,6 +17617,7 @@ def register_expanded_025(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17481,6 +17630,7 @@ def register_expanded_025(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17495,7 +17645,7 @@ def register_expanded_025(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17515,8 +17665,9 @@ def register_expanded_026(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir tarih kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17529,6 +17680,7 @@ def register_expanded_026(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17536,10 +17688,11 @@ def register_expanded_026(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17556,6 +17709,7 @@ def register_expanded_026(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17567,6 +17721,7 @@ def register_expanded_026(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17579,6 +17734,7 @@ def register_expanded_026(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17593,7 +17749,7 @@ def register_expanded_026(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17613,8 +17769,9 @@ def register_expanded_027(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir dil kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17627,6 +17784,7 @@ def register_expanded_027(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17634,10 +17792,11 @@ def register_expanded_027(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17654,6 +17813,7 @@ def register_expanded_027(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17665,6 +17825,7 @@ def register_expanded_027(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17677,6 +17838,7 @@ def register_expanded_027(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17691,7 +17853,7 @@ def register_expanded_027(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17711,8 +17873,9 @@ def register_expanded_028(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir ingilizce pratik kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17725,6 +17888,7 @@ def register_expanded_028(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17732,10 +17896,11 @@ def register_expanded_028(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17752,6 +17917,7 @@ def register_expanded_028(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17763,6 +17929,7 @@ def register_expanded_028(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17775,6 +17942,7 @@ def register_expanded_028(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17789,7 +17957,7 @@ def register_expanded_028(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17809,8 +17977,9 @@ def register_expanded_029(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir matematik kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17823,6 +17992,7 @@ def register_expanded_029(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17830,10 +18000,11 @@ def register_expanded_029(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17850,6 +18021,7 @@ def register_expanded_029(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17861,6 +18033,7 @@ def register_expanded_029(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17873,6 +18046,7 @@ def register_expanded_029(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17887,7 +18061,7 @@ def register_expanded_029(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -17907,8 +18081,9 @@ def register_expanded_030(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir fizik kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -17921,6 +18096,7 @@ def register_expanded_030(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -17928,10 +18104,11 @@ def register_expanded_030(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17948,6 +18125,7 @@ def register_expanded_030(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -17959,6 +18137,7 @@ def register_expanded_030(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -17971,6 +18150,7 @@ def register_expanded_030(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -17985,7 +18165,7 @@ def register_expanded_030(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18005,8 +18185,9 @@ def register_expanded_031(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kimya kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18019,6 +18200,7 @@ def register_expanded_031(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18026,10 +18208,11 @@ def register_expanded_031(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18046,6 +18229,7 @@ def register_expanded_031(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18057,6 +18241,7 @@ def register_expanded_031(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18069,6 +18254,7 @@ def register_expanded_031(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18083,7 +18269,7 @@ def register_expanded_031(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18103,8 +18289,9 @@ def register_expanded_032(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir biyoloji kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18117,6 +18304,7 @@ def register_expanded_032(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18124,10 +18312,11 @@ def register_expanded_032(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18144,6 +18333,7 @@ def register_expanded_032(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18155,6 +18345,7 @@ def register_expanded_032(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18167,6 +18358,7 @@ def register_expanded_032(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18181,7 +18373,7 @@ def register_expanded_032(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18201,8 +18393,9 @@ def register_expanded_033(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir cografya kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18215,6 +18408,7 @@ def register_expanded_033(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18222,10 +18416,11 @@ def register_expanded_033(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18242,6 +18437,7 @@ def register_expanded_033(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18253,6 +18449,7 @@ def register_expanded_033(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18265,6 +18462,7 @@ def register_expanded_033(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18279,7 +18477,7 @@ def register_expanded_033(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18299,8 +18497,9 @@ def register_expanded_034(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir edebiyat kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18313,6 +18512,7 @@ def register_expanded_034(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18320,10 +18520,11 @@ def register_expanded_034(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18340,6 +18541,7 @@ def register_expanded_034(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18351,6 +18553,7 @@ def register_expanded_034(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18363,6 +18566,7 @@ def register_expanded_034(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18377,7 +18581,7 @@ def register_expanded_034(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18397,8 +18601,9 @@ def register_expanded_035(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir felsefe kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18411,6 +18616,7 @@ def register_expanded_035(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18418,10 +18624,11 @@ def register_expanded_035(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18438,6 +18645,7 @@ def register_expanded_035(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18449,6 +18657,7 @@ def register_expanded_035(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18461,6 +18670,7 @@ def register_expanded_035(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18475,7 +18685,7 @@ def register_expanded_035(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18495,8 +18705,9 @@ def register_expanded_036(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir psikoloji kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18509,6 +18720,7 @@ def register_expanded_036(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18516,10 +18728,11 @@ def register_expanded_036(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18536,6 +18749,7 @@ def register_expanded_036(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18547,6 +18761,7 @@ def register_expanded_036(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18559,6 +18774,7 @@ def register_expanded_036(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18573,7 +18789,7 @@ def register_expanded_036(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18593,8 +18809,9 @@ def register_expanded_037(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir ekonomi kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18607,6 +18824,7 @@ def register_expanded_037(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18614,10 +18832,11 @@ def register_expanded_037(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18634,6 +18853,7 @@ def register_expanded_037(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18645,6 +18865,7 @@ def register_expanded_037(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18657,6 +18878,7 @@ def register_expanded_037(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18671,7 +18893,7 @@ def register_expanded_037(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18691,8 +18913,9 @@ def register_expanded_038(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir girisim kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18705,6 +18928,7 @@ def register_expanded_038(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18712,10 +18936,11 @@ def register_expanded_038(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18732,6 +18957,7 @@ def register_expanded_038(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18743,6 +18969,7 @@ def register_expanded_038(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18755,6 +18982,7 @@ def register_expanded_038(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18769,7 +18997,7 @@ def register_expanded_038(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18789,8 +19017,9 @@ def register_expanded_039(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kariyer atolyesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18803,6 +19032,7 @@ def register_expanded_039(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18810,10 +19040,11 @@ def register_expanded_039(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18830,6 +19061,7 @@ def register_expanded_039(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18841,6 +19073,7 @@ def register_expanded_039(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18853,6 +19086,7 @@ def register_expanded_039(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18867,7 +19101,7 @@ def register_expanded_039(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18887,8 +19121,9 @@ def register_expanded_040(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir universite rehberi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18901,6 +19136,7 @@ def register_expanded_040(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -18908,10 +19144,11 @@ def register_expanded_040(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18928,6 +19165,7 @@ def register_expanded_040(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -18939,6 +19177,7 @@ def register_expanded_040(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -18951,6 +19190,7 @@ def register_expanded_040(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -18965,7 +19205,7 @@ def register_expanded_040(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -18985,8 +19225,9 @@ def register_expanded_041(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir sinav hazirlik kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -18999,6 +19240,7 @@ def register_expanded_041(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19006,10 +19248,11 @@ def register_expanded_041(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19026,6 +19269,7 @@ def register_expanded_041(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19037,6 +19281,7 @@ def register_expanded_041(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19049,6 +19294,7 @@ def register_expanded_041(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19063,7 +19309,7 @@ def register_expanded_041(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19083,8 +19329,9 @@ def register_expanded_042(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir ders programi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19097,6 +19344,7 @@ def register_expanded_042(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19104,10 +19352,11 @@ def register_expanded_042(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19124,6 +19373,7 @@ def register_expanded_042(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19135,6 +19385,7 @@ def register_expanded_042(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19147,6 +19398,7 @@ def register_expanded_042(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19161,7 +19413,7 @@ def register_expanded_042(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19181,8 +19433,9 @@ def register_expanded_043(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir proje pazari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19195,6 +19448,7 @@ def register_expanded_043(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19202,10 +19456,11 @@ def register_expanded_043(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19222,6 +19477,7 @@ def register_expanded_043(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19233,6 +19489,7 @@ def register_expanded_043(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19245,6 +19502,7 @@ def register_expanded_043(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19259,7 +19517,7 @@ def register_expanded_043(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19279,8 +19537,9 @@ def register_expanded_044(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir gonullu isler kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19293,6 +19552,7 @@ def register_expanded_044(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19300,10 +19560,11 @@ def register_expanded_044(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19320,6 +19581,7 @@ def register_expanded_044(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19331,6 +19593,7 @@ def register_expanded_044(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19343,6 +19606,7 @@ def register_expanded_044(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19357,7 +19621,7 @@ def register_expanded_044(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19377,8 +19641,9 @@ def register_expanded_045(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir etkinlik fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19391,6 +19656,7 @@ def register_expanded_045(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19398,10 +19664,11 @@ def register_expanded_045(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19418,6 +19685,7 @@ def register_expanded_045(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19429,6 +19697,7 @@ def register_expanded_045(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19441,6 +19710,7 @@ def register_expanded_045(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19455,7 +19725,7 @@ def register_expanded_045(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19475,8 +19745,9 @@ def register_expanded_046(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kampanya fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19489,6 +19760,7 @@ def register_expanded_046(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19496,10 +19768,11 @@ def register_expanded_046(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19516,6 +19789,7 @@ def register_expanded_046(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19527,6 +19801,7 @@ def register_expanded_046(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19539,6 +19814,7 @@ def register_expanded_046(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19553,7 +19829,7 @@ def register_expanded_046(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19573,8 +19849,9 @@ def register_expanded_047(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir topluluk haberleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19587,6 +19864,7 @@ def register_expanded_047(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19594,10 +19872,11 @@ def register_expanded_047(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19614,6 +19893,7 @@ def register_expanded_047(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19625,6 +19905,7 @@ def register_expanded_047(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19637,6 +19918,7 @@ def register_expanded_047(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19651,7 +19933,7 @@ def register_expanded_047(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19671,8 +19953,9 @@ def register_expanded_048(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kaynak paylasimi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19685,6 +19968,7 @@ def register_expanded_048(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19692,10 +19976,11 @@ def register_expanded_048(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19712,6 +19997,7 @@ def register_expanded_048(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19723,6 +20009,7 @@ def register_expanded_048(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19735,6 +20022,7 @@ def register_expanded_048(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19749,7 +20037,7 @@ def register_expanded_048(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19769,8 +20057,9 @@ def register_expanded_049(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir soru bankasi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19783,6 +20072,7 @@ def register_expanded_049(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19790,10 +20080,11 @@ def register_expanded_049(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19810,6 +20101,7 @@ def register_expanded_049(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19821,6 +20113,7 @@ def register_expanded_049(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19833,6 +20126,7 @@ def register_expanded_049(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19847,7 +20141,7 @@ def register_expanded_049(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19867,8 +20161,9 @@ def register_expanded_050(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir cevap kutuphanesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19881,6 +20176,7 @@ def register_expanded_050(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19888,10 +20184,11 @@ def register_expanded_050(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19908,6 +20205,7 @@ def register_expanded_050(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -19919,6 +20217,7 @@ def register_expanded_050(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -19931,6 +20230,7 @@ def register_expanded_050(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -19945,7 +20245,7 @@ def register_expanded_050(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -19965,8 +20265,9 @@ def register_expanded_051(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir rehber arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -19979,6 +20280,7 @@ def register_expanded_051(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -19986,10 +20288,11 @@ def register_expanded_051(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20006,6 +20309,7 @@ def register_expanded_051(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20017,6 +20321,7 @@ def register_expanded_051(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20029,6 +20334,7 @@ def register_expanded_051(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20043,7 +20349,7 @@ def register_expanded_051(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20063,8 +20369,9 @@ def register_expanded_052(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir ipucu defteri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20077,6 +20384,7 @@ def register_expanded_052(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20084,10 +20392,11 @@ def register_expanded_052(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20104,6 +20413,7 @@ def register_expanded_052(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20115,6 +20425,7 @@ def register_expanded_052(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20127,6 +20438,7 @@ def register_expanded_052(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20141,7 +20453,7 @@ def register_expanded_052(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20161,8 +20473,9 @@ def register_expanded_053(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir fikir havuzu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20175,6 +20488,7 @@ def register_expanded_053(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20182,10 +20496,11 @@ def register_expanded_053(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20202,6 +20517,7 @@ def register_expanded_053(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20213,6 +20529,7 @@ def register_expanded_053(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20225,6 +20542,7 @@ def register_expanded_053(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20239,7 +20557,7 @@ def register_expanded_053(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20259,8 +20577,9 @@ def register_expanded_054(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir hedef panosi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20273,6 +20592,7 @@ def register_expanded_054(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20280,10 +20600,11 @@ def register_expanded_054(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20300,6 +20621,7 @@ def register_expanded_054(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20311,6 +20633,7 @@ def register_expanded_054(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20323,6 +20646,7 @@ def register_expanded_054(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20337,7 +20661,7 @@ def register_expanded_054(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20357,8 +20681,9 @@ def register_expanded_055(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir basari arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20371,6 +20696,7 @@ def register_expanded_055(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20378,10 +20704,11 @@ def register_expanded_055(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20398,6 +20725,7 @@ def register_expanded_055(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20409,6 +20737,7 @@ def register_expanded_055(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20421,6 +20750,7 @@ def register_expanded_055(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20435,7 +20765,7 @@ def register_expanded_055(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20455,8 +20785,9 @@ def register_expanded_056(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir tesekkur defteri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20469,6 +20800,7 @@ def register_expanded_056(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20476,10 +20808,11 @@ def register_expanded_056(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20496,6 +20829,7 @@ def register_expanded_056(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20507,6 +20841,7 @@ def register_expanded_056(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20519,6 +20854,7 @@ def register_expanded_056(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20533,7 +20869,7 @@ def register_expanded_056(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20553,8 +20889,9 @@ def register_expanded_057(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oneriler arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20567,6 +20904,7 @@ def register_expanded_057(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20574,10 +20912,11 @@ def register_expanded_057(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20594,6 +20933,7 @@ def register_expanded_057(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20605,6 +20945,7 @@ def register_expanded_057(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20617,6 +20958,7 @@ def register_expanded_057(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20631,7 +20973,7 @@ def register_expanded_057(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20651,8 +20993,9 @@ def register_expanded_058(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir geri bildirim kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20665,6 +21008,7 @@ def register_expanded_058(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20672,10 +21016,11 @@ def register_expanded_058(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20692,6 +21037,7 @@ def register_expanded_058(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20703,6 +21049,7 @@ def register_expanded_058(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20715,6 +21062,7 @@ def register_expanded_058(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20729,7 +21077,7 @@ def register_expanded_058(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20749,8 +21097,9 @@ def register_expanded_059(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir anket fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20763,6 +21112,7 @@ def register_expanded_059(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20770,10 +21120,11 @@ def register_expanded_059(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20790,6 +21141,7 @@ def register_expanded_059(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20801,6 +21153,7 @@ def register_expanded_059(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20813,6 +21166,7 @@ def register_expanded_059(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20827,7 +21181,7 @@ def register_expanded_059(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20847,8 +21201,9 @@ def register_expanded_060(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir tartisma konulari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20861,6 +21216,7 @@ def register_expanded_060(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20868,10 +21224,11 @@ def register_expanded_060(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20888,6 +21245,7 @@ def register_expanded_060(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20899,6 +21257,7 @@ def register_expanded_060(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -20911,6 +21270,7 @@ def register_expanded_060(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -20925,7 +21285,7 @@ def register_expanded_060(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -20945,8 +21305,9 @@ def register_expanded_061(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir sohbet konulari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -20959,6 +21320,7 @@ def register_expanded_061(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -20966,10 +21328,11 @@ def register_expanded_061(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20986,6 +21349,7 @@ def register_expanded_061(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -20997,6 +21361,7 @@ def register_expanded_061(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21009,6 +21374,7 @@ def register_expanded_061(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21023,7 +21389,7 @@ def register_expanded_061(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21043,8 +21409,9 @@ def register_expanded_062(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir haftalik ozet kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21057,6 +21424,7 @@ def register_expanded_062(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21064,10 +21432,11 @@ def register_expanded_062(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21084,6 +21453,7 @@ def register_expanded_062(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21095,6 +21465,7 @@ def register_expanded_062(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21107,6 +21478,7 @@ def register_expanded_062(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21121,7 +21493,7 @@ def register_expanded_062(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21141,8 +21513,9 @@ def register_expanded_063(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir aylik rapor kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21155,6 +21528,7 @@ def register_expanded_063(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21162,10 +21536,11 @@ def register_expanded_063(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21182,6 +21557,7 @@ def register_expanded_063(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21193,6 +21569,7 @@ def register_expanded_063(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21205,6 +21582,7 @@ def register_expanded_063(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21219,7 +21597,7 @@ def register_expanded_063(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21239,8 +21617,9 @@ def register_expanded_064(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir sunucu tarihcesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21253,6 +21632,7 @@ def register_expanded_064(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21260,10 +21640,11 @@ def register_expanded_064(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21280,6 +21661,7 @@ def register_expanded_064(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21291,6 +21673,7 @@ def register_expanded_064(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21303,6 +21686,7 @@ def register_expanded_064(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21317,7 +21701,7 @@ def register_expanded_064(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21337,8 +21721,9 @@ def register_expanded_065(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir topluluk sozlugu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21351,6 +21736,7 @@ def register_expanded_065(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21358,10 +21744,11 @@ def register_expanded_065(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21378,6 +21765,7 @@ def register_expanded_065(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21389,6 +21777,7 @@ def register_expanded_065(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21401,6 +21790,7 @@ def register_expanded_065(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21415,7 +21805,7 @@ def register_expanded_065(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21435,8 +21825,9 @@ def register_expanded_066(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kisaltmalar kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21449,6 +21840,7 @@ def register_expanded_066(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21456,10 +21848,11 @@ def register_expanded_066(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21476,6 +21869,7 @@ def register_expanded_066(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21487,6 +21881,7 @@ def register_expanded_066(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21499,6 +21894,7 @@ def register_expanded_066(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21513,7 +21909,7 @@ def register_expanded_066(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21533,8 +21929,9 @@ def register_expanded_067(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kaynak listesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21547,6 +21944,7 @@ def register_expanded_067(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21554,10 +21952,11 @@ def register_expanded_067(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21574,6 +21973,7 @@ def register_expanded_067(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21585,6 +21985,7 @@ def register_expanded_067(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21597,6 +21998,7 @@ def register_expanded_067(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21611,7 +22013,7 @@ def register_expanded_067(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21631,8 +22033,9 @@ def register_expanded_068(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir egitim kutuphanesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21645,6 +22048,7 @@ def register_expanded_068(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21652,10 +22056,11 @@ def register_expanded_068(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21672,6 +22077,7 @@ def register_expanded_068(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21683,6 +22089,7 @@ def register_expanded_068(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21695,6 +22102,7 @@ def register_expanded_068(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21709,7 +22117,7 @@ def register_expanded_068(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21729,8 +22137,9 @@ def register_expanded_069(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir atolye kayitlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21743,6 +22152,7 @@ def register_expanded_069(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21750,10 +22160,11 @@ def register_expanded_069(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21770,6 +22181,7 @@ def register_expanded_069(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21781,6 +22193,7 @@ def register_expanded_069(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21793,6 +22206,7 @@ def register_expanded_069(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21807,7 +22221,7 @@ def register_expanded_069(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21827,8 +22241,9 @@ def register_expanded_070(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kulup kayitlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21841,6 +22256,7 @@ def register_expanded_070(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21848,10 +22264,11 @@ def register_expanded_070(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21868,6 +22285,7 @@ def register_expanded_070(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21879,6 +22297,7 @@ def register_expanded_070(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21891,6 +22310,7 @@ def register_expanded_070(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -21905,7 +22325,7 @@ def register_expanded_070(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -21925,8 +22345,9 @@ def register_expanded_071(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir takim fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -21939,6 +22360,7 @@ def register_expanded_071(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -21946,10 +22368,11 @@ def register_expanded_071(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21966,6 +22389,7 @@ def register_expanded_071(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -21977,6 +22401,7 @@ def register_expanded_071(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -21989,6 +22414,7 @@ def register_expanded_071(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22003,7 +22429,7 @@ def register_expanded_071(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22023,8 +22449,9 @@ def register_expanded_072(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir takim gorevleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22037,6 +22464,7 @@ def register_expanded_072(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22044,10 +22472,11 @@ def register_expanded_072(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22064,6 +22493,7 @@ def register_expanded_072(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22075,6 +22505,7 @@ def register_expanded_072(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22087,6 +22518,7 @@ def register_expanded_072(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22101,7 +22533,7 @@ def register_expanded_072(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22121,8 +22553,9 @@ def register_expanded_073(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir ortak calisma kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22135,6 +22568,7 @@ def register_expanded_073(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22142,10 +22576,11 @@ def register_expanded_073(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22162,6 +22597,7 @@ def register_expanded_073(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22173,6 +22609,7 @@ def register_expanded_073(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22185,6 +22622,7 @@ def register_expanded_073(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22199,7 +22637,7 @@ def register_expanded_073(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22219,8 +22657,9 @@ def register_expanded_074(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir urun fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22233,6 +22672,7 @@ def register_expanded_074(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22240,10 +22680,11 @@ def register_expanded_074(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22260,6 +22701,7 @@ def register_expanded_074(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22271,6 +22713,7 @@ def register_expanded_074(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22283,6 +22726,7 @@ def register_expanded_074(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22297,7 +22741,7 @@ def register_expanded_074(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22317,8 +22761,9 @@ def register_expanded_075(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir uygulama fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22331,6 +22776,7 @@ def register_expanded_075(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22338,10 +22784,11 @@ def register_expanded_075(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22358,6 +22805,7 @@ def register_expanded_075(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22369,6 +22817,7 @@ def register_expanded_075(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22381,6 +22830,7 @@ def register_expanded_075(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22395,7 +22845,7 @@ def register_expanded_075(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22415,8 +22865,9 @@ def register_expanded_076(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir web site fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22429,6 +22880,7 @@ def register_expanded_076(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22436,10 +22888,11 @@ def register_expanded_076(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22456,6 +22909,7 @@ def register_expanded_076(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22467,6 +22921,7 @@ def register_expanded_076(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22479,6 +22934,7 @@ def register_expanded_076(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22493,7 +22949,7 @@ def register_expanded_076(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22513,8 +22969,9 @@ def register_expanded_077(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir arayuz ornekleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22527,6 +22984,7 @@ def register_expanded_077(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22534,10 +22992,11 @@ def register_expanded_077(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22554,6 +23013,7 @@ def register_expanded_077(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22565,6 +23025,7 @@ def register_expanded_077(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22577,6 +23038,7 @@ def register_expanded_077(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22591,7 +23053,7 @@ def register_expanded_077(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22611,8 +23073,9 @@ def register_expanded_078(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir renk paleti kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22625,6 +23088,7 @@ def register_expanded_078(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22632,10 +23096,11 @@ def register_expanded_078(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22652,6 +23117,7 @@ def register_expanded_078(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22663,6 +23129,7 @@ def register_expanded_078(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22675,6 +23142,7 @@ def register_expanded_078(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22689,7 +23157,7 @@ def register_expanded_078(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22709,8 +23177,9 @@ def register_expanded_079(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir logo fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22723,6 +23192,7 @@ def register_expanded_079(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22730,10 +23200,11 @@ def register_expanded_079(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22750,6 +23221,7 @@ def register_expanded_079(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22761,6 +23233,7 @@ def register_expanded_079(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22773,6 +23246,7 @@ def register_expanded_079(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22787,7 +23261,7 @@ def register_expanded_079(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22807,8 +23281,9 @@ def register_expanded_080(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir marka kutuphanesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22821,6 +23296,7 @@ def register_expanded_080(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22828,10 +23304,11 @@ def register_expanded_080(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22848,6 +23325,7 @@ def register_expanded_080(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22859,6 +23337,7 @@ def register_expanded_080(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22871,6 +23350,7 @@ def register_expanded_080(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22885,7 +23365,7 @@ def register_expanded_080(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -22905,8 +23385,9 @@ def register_expanded_081(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir video fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -22919,6 +23400,7 @@ def register_expanded_081(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -22926,10 +23408,11 @@ def register_expanded_081(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22946,6 +23429,7 @@ def register_expanded_081(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -22957,6 +23441,7 @@ def register_expanded_081(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -22969,6 +23454,7 @@ def register_expanded_081(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -22983,7 +23469,7 @@ def register_expanded_081(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23003,8 +23489,9 @@ def register_expanded_082(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir yayin planlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23017,6 +23504,7 @@ def register_expanded_082(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23024,10 +23512,11 @@ def register_expanded_082(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23044,6 +23533,7 @@ def register_expanded_082(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23055,6 +23545,7 @@ def register_expanded_082(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23067,6 +23558,7 @@ def register_expanded_082(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23081,7 +23573,7 @@ def register_expanded_082(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23101,8 +23593,9 @@ def register_expanded_083(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir icerik takvimi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23115,6 +23608,7 @@ def register_expanded_083(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23122,10 +23616,11 @@ def register_expanded_083(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23142,6 +23637,7 @@ def register_expanded_083(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23153,6 +23649,7 @@ def register_expanded_083(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23165,6 +23662,7 @@ def register_expanded_083(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23179,7 +23677,7 @@ def register_expanded_083(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23199,8 +23697,9 @@ def register_expanded_084(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir sosyal medya kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23213,6 +23712,7 @@ def register_expanded_084(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23220,10 +23720,11 @@ def register_expanded_084(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23240,6 +23741,7 @@ def register_expanded_084(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23251,6 +23753,7 @@ def register_expanded_084(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23263,6 +23766,7 @@ def register_expanded_084(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23277,7 +23781,7 @@ def register_expanded_084(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23297,8 +23801,9 @@ def register_expanded_085(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir baslik arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23311,6 +23816,7 @@ def register_expanded_085(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23318,10 +23824,11 @@ def register_expanded_085(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23338,6 +23845,7 @@ def register_expanded_085(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23349,6 +23857,7 @@ def register_expanded_085(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23361,6 +23870,7 @@ def register_expanded_085(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23375,7 +23885,7 @@ def register_expanded_085(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23395,8 +23905,9 @@ def register_expanded_086(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir slogan arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23409,6 +23920,7 @@ def register_expanded_086(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23416,10 +23928,11 @@ def register_expanded_086(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23436,6 +23949,7 @@ def register_expanded_086(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23447,6 +23961,7 @@ def register_expanded_086(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23459,6 +23974,7 @@ def register_expanded_086(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23473,7 +23989,7 @@ def register_expanded_086(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23493,8 +24009,9 @@ def register_expanded_087(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir marka isimleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23507,6 +24024,7 @@ def register_expanded_087(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23514,10 +24032,11 @@ def register_expanded_087(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23534,6 +24053,7 @@ def register_expanded_087(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23545,6 +24065,7 @@ def register_expanded_087(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23557,6 +24078,7 @@ def register_expanded_087(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23571,7 +24093,7 @@ def register_expanded_087(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23591,8 +24113,9 @@ def register_expanded_088(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir alan adlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23605,6 +24128,7 @@ def register_expanded_088(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23612,10 +24136,11 @@ def register_expanded_088(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23632,6 +24157,7 @@ def register_expanded_088(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23643,6 +24169,7 @@ def register_expanded_088(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23655,6 +24182,7 @@ def register_expanded_088(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23669,7 +24197,7 @@ def register_expanded_088(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23689,8 +24217,9 @@ def register_expanded_089(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir uygulama kisayollari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23703,6 +24232,7 @@ def register_expanded_089(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23710,10 +24240,11 @@ def register_expanded_089(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23730,6 +24261,7 @@ def register_expanded_089(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23741,6 +24273,7 @@ def register_expanded_089(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23753,6 +24286,7 @@ def register_expanded_089(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23767,7 +24301,7 @@ def register_expanded_089(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23787,8 +24321,9 @@ def register_expanded_090(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir arac kutuphanesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23801,6 +24336,7 @@ def register_expanded_090(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23808,10 +24344,11 @@ def register_expanded_090(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23828,6 +24365,7 @@ def register_expanded_090(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23839,6 +24377,7 @@ def register_expanded_090(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23851,6 +24390,7 @@ def register_expanded_090(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23865,7 +24405,7 @@ def register_expanded_090(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23885,8 +24425,9 @@ def register_expanded_091(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir eklenti arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23899,6 +24440,7 @@ def register_expanded_091(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -23906,10 +24448,11 @@ def register_expanded_091(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23926,6 +24469,7 @@ def register_expanded_091(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -23937,6 +24481,7 @@ def register_expanded_091(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -23949,6 +24494,7 @@ def register_expanded_091(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -23963,7 +24509,7 @@ def register_expanded_091(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -23983,8 +24529,9 @@ def register_expanded_092(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir tema arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -23997,6 +24544,7 @@ def register_expanded_092(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24004,10 +24552,11 @@ def register_expanded_092(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24024,6 +24573,7 @@ def register_expanded_092(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24035,6 +24585,7 @@ def register_expanded_092(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24047,6 +24598,7 @@ def register_expanded_092(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24061,7 +24613,7 @@ def register_expanded_092(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24081,8 +24633,9 @@ def register_expanded_093(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir sunucu sablonlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24095,6 +24648,7 @@ def register_expanded_093(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24102,10 +24656,11 @@ def register_expanded_093(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24122,6 +24677,7 @@ def register_expanded_093(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24133,6 +24689,7 @@ def register_expanded_093(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24145,6 +24702,7 @@ def register_expanded_093(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24159,7 +24717,7 @@ def register_expanded_093(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24179,8 +24737,9 @@ def register_expanded_094(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kanal fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24193,6 +24752,7 @@ def register_expanded_094(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24200,10 +24760,11 @@ def register_expanded_094(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24220,6 +24781,7 @@ def register_expanded_094(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24231,6 +24793,7 @@ def register_expanded_094(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24243,6 +24806,7 @@ def register_expanded_094(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24257,7 +24821,7 @@ def register_expanded_094(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24277,8 +24841,9 @@ def register_expanded_095(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir rol fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24291,6 +24856,7 @@ def register_expanded_095(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24298,10 +24864,11 @@ def register_expanded_095(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24318,6 +24885,7 @@ def register_expanded_095(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24329,6 +24897,7 @@ def register_expanded_095(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24341,6 +24910,7 @@ def register_expanded_095(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24355,7 +24925,7 @@ def register_expanded_095(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24375,8 +24945,9 @@ def register_expanded_096(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir emoji arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24389,6 +24960,7 @@ def register_expanded_096(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24396,10 +24968,11 @@ def register_expanded_096(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24416,6 +24989,7 @@ def register_expanded_096(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24427,6 +25001,7 @@ def register_expanded_096(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24439,6 +25014,7 @@ def register_expanded_096(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24453,7 +25029,7 @@ def register_expanded_096(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24473,8 +25049,9 @@ def register_expanded_097(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir cikis mesajlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24487,6 +25064,7 @@ def register_expanded_097(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24494,10 +25072,11 @@ def register_expanded_097(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24514,6 +25093,7 @@ def register_expanded_097(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24525,6 +25105,7 @@ def register_expanded_097(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24537,6 +25118,7 @@ def register_expanded_097(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24551,7 +25133,7 @@ def register_expanded_097(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24571,8 +25153,9 @@ def register_expanded_098(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir hosgeldin metinleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24585,6 +25168,7 @@ def register_expanded_098(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24592,10 +25176,11 @@ def register_expanded_098(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24612,6 +25197,7 @@ def register_expanded_098(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24623,6 +25209,7 @@ def register_expanded_098(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24635,6 +25222,7 @@ def register_expanded_098(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24649,7 +25237,7 @@ def register_expanded_098(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24669,8 +25257,9 @@ def register_expanded_099(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir duyuru sablonlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24683,6 +25272,7 @@ def register_expanded_099(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24690,10 +25280,11 @@ def register_expanded_099(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24710,6 +25301,7 @@ def register_expanded_099(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24721,6 +25313,7 @@ def register_expanded_099(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24733,6 +25326,7 @@ def register_expanded_099(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24747,7 +25341,7 @@ def register_expanded_099(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24767,8 +25361,9 @@ def register_expanded_100(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir etkinlik sablonlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24781,6 +25376,7 @@ def register_expanded_100(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24788,10 +25384,11 @@ def register_expanded_100(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24808,6 +25405,7 @@ def register_expanded_100(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24819,6 +25417,7 @@ def register_expanded_100(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24831,6 +25430,7 @@ def register_expanded_100(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24845,7 +25445,7 @@ def register_expanded_100(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24865,8 +25465,9 @@ def register_expanded_101(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir toplanti notlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24879,6 +25480,7 @@ def register_expanded_101(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24886,10 +25488,11 @@ def register_expanded_101(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24906,6 +25509,7 @@ def register_expanded_101(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -24917,6 +25521,7 @@ def register_expanded_101(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -24929,6 +25534,7 @@ def register_expanded_101(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -24943,7 +25549,7 @@ def register_expanded_101(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -24963,8 +25569,9 @@ def register_expanded_102(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir karar defteri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -24977,6 +25584,7 @@ def register_expanded_102(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -24984,10 +25592,11 @@ def register_expanded_102(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25004,6 +25613,7 @@ def register_expanded_102(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25015,6 +25625,7 @@ def register_expanded_102(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25027,6 +25638,7 @@ def register_expanded_102(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25041,7 +25653,7 @@ def register_expanded_102(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25061,8 +25673,9 @@ def register_expanded_103(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oylama kayitlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25075,6 +25688,7 @@ def register_expanded_103(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25082,10 +25696,11 @@ def register_expanded_103(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25102,6 +25717,7 @@ def register_expanded_103(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25113,6 +25729,7 @@ def register_expanded_103(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25125,6 +25742,7 @@ def register_expanded_103(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25139,7 +25757,7 @@ def register_expanded_103(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25159,8 +25777,9 @@ def register_expanded_104(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir takvim notlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25173,6 +25792,7 @@ def register_expanded_104(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25180,10 +25800,11 @@ def register_expanded_104(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25200,6 +25821,7 @@ def register_expanded_104(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25211,6 +25833,7 @@ def register_expanded_104(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25223,6 +25846,7 @@ def register_expanded_104(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25237,7 +25861,7 @@ def register_expanded_104(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25257,8 +25881,9 @@ def register_expanded_105(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir dogum gunu fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25271,6 +25896,7 @@ def register_expanded_105(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25278,10 +25904,11 @@ def register_expanded_105(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25298,6 +25925,7 @@ def register_expanded_105(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25309,6 +25937,7 @@ def register_expanded_105(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25321,6 +25950,7 @@ def register_expanded_105(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25335,7 +25965,7 @@ def register_expanded_105(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25355,8 +25985,9 @@ def register_expanded_106(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir hediye fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25369,6 +26000,7 @@ def register_expanded_106(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25376,10 +26008,11 @@ def register_expanded_106(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25396,6 +26029,7 @@ def register_expanded_106(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25407,6 +26041,7 @@ def register_expanded_106(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25419,6 +26054,7 @@ def register_expanded_106(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25433,7 +26069,7 @@ def register_expanded_106(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25453,8 +26089,9 @@ def register_expanded_107(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir gezi rotalari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25467,6 +26104,7 @@ def register_expanded_107(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25474,10 +26112,11 @@ def register_expanded_107(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25494,6 +26133,7 @@ def register_expanded_107(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25505,6 +26145,7 @@ def register_expanded_107(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25517,6 +26158,7 @@ def register_expanded_107(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25531,7 +26173,7 @@ def register_expanded_107(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25551,8 +26193,9 @@ def register_expanded_108(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kamp yeri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25565,6 +26208,7 @@ def register_expanded_108(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25572,10 +26216,11 @@ def register_expanded_108(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25592,6 +26237,7 @@ def register_expanded_108(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25603,6 +26249,7 @@ def register_expanded_108(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25615,6 +26262,7 @@ def register_expanded_108(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25629,7 +26277,7 @@ def register_expanded_108(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25649,8 +26297,9 @@ def register_expanded_109(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir spor kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25663,6 +26312,7 @@ def register_expanded_109(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25670,10 +26320,11 @@ def register_expanded_109(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25690,6 +26341,7 @@ def register_expanded_109(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25701,6 +26353,7 @@ def register_expanded_109(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25713,6 +26366,7 @@ def register_expanded_109(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25727,7 +26381,7 @@ def register_expanded_109(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25747,8 +26401,9 @@ def register_expanded_110(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir espor kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25761,6 +26416,7 @@ def register_expanded_110(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25768,10 +26424,11 @@ def register_expanded_110(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25788,6 +26445,7 @@ def register_expanded_110(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25799,6 +26457,7 @@ def register_expanded_110(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25811,6 +26470,7 @@ def register_expanded_110(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25825,7 +26485,7 @@ def register_expanded_110(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25845,8 +26505,9 @@ def register_expanded_111(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir turnuva fikirleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25859,6 +26520,7 @@ def register_expanded_111(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25866,10 +26528,11 @@ def register_expanded_111(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25886,6 +26549,7 @@ def register_expanded_111(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25897,6 +26561,7 @@ def register_expanded_111(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -25909,6 +26574,7 @@ def register_expanded_111(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -25923,7 +26589,7 @@ def register_expanded_111(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -25943,8 +26609,9 @@ def register_expanded_112(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir masa oyunlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -25957,6 +26624,7 @@ def register_expanded_112(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -25964,10 +26632,11 @@ def register_expanded_112(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25984,6 +26653,7 @@ def register_expanded_112(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -25995,6 +26665,7 @@ def register_expanded_112(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26007,6 +26678,7 @@ def register_expanded_112(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26021,7 +26693,7 @@ def register_expanded_112(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26041,8 +26713,9 @@ def register_expanded_113(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir bulmaca arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26055,6 +26728,7 @@ def register_expanded_113(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26062,10 +26736,11 @@ def register_expanded_113(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26082,6 +26757,7 @@ def register_expanded_113(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26093,6 +26769,7 @@ def register_expanded_113(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26105,6 +26782,7 @@ def register_expanded_113(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26119,7 +26797,7 @@ def register_expanded_113(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26139,8 +26817,9 @@ def register_expanded_114(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir zeka oyunlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26153,6 +26832,7 @@ def register_expanded_114(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26160,10 +26840,11 @@ def register_expanded_114(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26180,6 +26861,7 @@ def register_expanded_114(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26191,6 +26873,7 @@ def register_expanded_114(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26203,6 +26886,7 @@ def register_expanded_114(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26217,7 +26901,7 @@ def register_expanded_114(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26237,8 +26921,9 @@ def register_expanded_115(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir quiz kutuphanesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26251,6 +26936,7 @@ def register_expanded_115(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26258,10 +26944,11 @@ def register_expanded_115(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26278,6 +26965,7 @@ def register_expanded_115(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26289,6 +26977,7 @@ def register_expanded_115(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26301,6 +26990,7 @@ def register_expanded_115(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26315,7 +27005,7 @@ def register_expanded_115(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26335,8 +27025,9 @@ def register_expanded_116(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir bilgi yarismasi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26349,6 +27040,7 @@ def register_expanded_116(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26356,10 +27048,11 @@ def register_expanded_116(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26376,6 +27069,7 @@ def register_expanded_116(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26387,6 +27081,7 @@ def register_expanded_116(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26399,6 +27094,7 @@ def register_expanded_116(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26413,7 +27109,7 @@ def register_expanded_116(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26433,8 +27129,9 @@ def register_expanded_117(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir muzik listeleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26447,6 +27144,7 @@ def register_expanded_117(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26454,10 +27152,11 @@ def register_expanded_117(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26474,6 +27173,7 @@ def register_expanded_117(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26485,6 +27185,7 @@ def register_expanded_117(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26497,6 +27198,7 @@ def register_expanded_117(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26511,7 +27213,7 @@ def register_expanded_117(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26531,8 +27233,9 @@ def register_expanded_118(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir album arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26545,6 +27248,7 @@ def register_expanded_118(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26552,10 +27256,11 @@ def register_expanded_118(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26572,6 +27277,7 @@ def register_expanded_118(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26583,6 +27289,7 @@ def register_expanded_118(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26595,6 +27302,7 @@ def register_expanded_118(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26609,7 +27317,7 @@ def register_expanded_118(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26629,8 +27337,9 @@ def register_expanded_119(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir konser notlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26643,6 +27352,7 @@ def register_expanded_119(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26650,10 +27360,11 @@ def register_expanded_119(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26670,6 +27381,7 @@ def register_expanded_119(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26681,6 +27393,7 @@ def register_expanded_119(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26693,6 +27406,7 @@ def register_expanded_119(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26707,7 +27421,7 @@ def register_expanded_119(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26727,8 +27441,9 @@ def register_expanded_120(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir sanatci arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26741,6 +27456,7 @@ def register_expanded_120(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26748,10 +27464,11 @@ def register_expanded_120(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26768,6 +27485,7 @@ def register_expanded_120(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26779,6 +27497,7 @@ def register_expanded_120(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26791,6 +27510,7 @@ def register_expanded_120(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26805,7 +27525,7 @@ def register_expanded_120(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26825,8 +27545,9 @@ def register_expanded_121(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kitap onerileri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26839,6 +27560,7 @@ def register_expanded_121(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26846,10 +27568,11 @@ def register_expanded_121(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26866,6 +27589,7 @@ def register_expanded_121(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26877,6 +27601,7 @@ def register_expanded_121(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26889,6 +27614,7 @@ def register_expanded_121(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -26903,7 +27629,7 @@ def register_expanded_121(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -26923,8 +27649,9 @@ def register_expanded_122(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir yazar arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -26937,6 +27664,7 @@ def register_expanded_122(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -26944,10 +27672,11 @@ def register_expanded_122(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26964,6 +27693,7 @@ def register_expanded_122(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -26975,6 +27705,7 @@ def register_expanded_122(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -26987,6 +27718,7 @@ def register_expanded_122(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27001,7 +27733,7 @@ def register_expanded_122(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27021,8 +27753,9 @@ def register_expanded_123(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir belgesel arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27035,6 +27768,7 @@ def register_expanded_123(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27042,10 +27776,11 @@ def register_expanded_123(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27062,6 +27797,7 @@ def register_expanded_123(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27073,6 +27809,7 @@ def register_expanded_123(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27085,6 +27822,7 @@ def register_expanded_123(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27099,7 +27837,7 @@ def register_expanded_123(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27119,8 +27857,9 @@ def register_expanded_124(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir tiyatro kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27133,6 +27872,7 @@ def register_expanded_124(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27140,10 +27880,11 @@ def register_expanded_124(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27160,6 +27901,7 @@ def register_expanded_124(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27171,6 +27913,7 @@ def register_expanded_124(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27183,6 +27926,7 @@ def register_expanded_124(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27197,7 +27941,7 @@ def register_expanded_124(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27217,8 +27961,9 @@ def register_expanded_125(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir dizi onerileri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27231,6 +27976,7 @@ def register_expanded_125(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27238,10 +27984,11 @@ def register_expanded_125(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27258,6 +28005,7 @@ def register_expanded_125(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27269,6 +28017,7 @@ def register_expanded_125(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27281,6 +28030,7 @@ def register_expanded_125(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27295,7 +28045,7 @@ def register_expanded_125(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27315,8 +28065,9 @@ def register_expanded_126(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir film onerileri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27329,6 +28080,7 @@ def register_expanded_126(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27336,10 +28088,11 @@ def register_expanded_126(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27356,6 +28109,7 @@ def register_expanded_126(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27367,6 +28121,7 @@ def register_expanded_126(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27379,6 +28134,7 @@ def register_expanded_126(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27393,7 +28149,7 @@ def register_expanded_126(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27413,8 +28169,9 @@ def register_expanded_127(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir animasyon arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27427,6 +28184,7 @@ def register_expanded_127(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27434,10 +28192,11 @@ def register_expanded_127(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27454,6 +28213,7 @@ def register_expanded_127(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27465,6 +28225,7 @@ def register_expanded_127(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27477,6 +28238,7 @@ def register_expanded_127(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27491,7 +28253,7 @@ def register_expanded_127(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27511,8 +28273,9 @@ def register_expanded_128(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir cizgi roman kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27525,6 +28288,7 @@ def register_expanded_128(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27532,10 +28296,11 @@ def register_expanded_128(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27552,6 +28317,7 @@ def register_expanded_128(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27563,6 +28329,7 @@ def register_expanded_128(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27575,6 +28342,7 @@ def register_expanded_128(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27589,7 +28357,7 @@ def register_expanded_128(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27609,8 +28377,9 @@ def register_expanded_129(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oyun rehberleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27623,6 +28392,7 @@ def register_expanded_129(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27630,10 +28400,11 @@ def register_expanded_129(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27650,6 +28421,7 @@ def register_expanded_129(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27661,6 +28433,7 @@ def register_expanded_129(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27673,6 +28446,7 @@ def register_expanded_129(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27687,7 +28461,7 @@ def register_expanded_129(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27707,8 +28481,9 @@ def register_expanded_130(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oyun guncellemeleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27721,6 +28496,7 @@ def register_expanded_130(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27728,10 +28504,11 @@ def register_expanded_130(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27748,6 +28525,7 @@ def register_expanded_130(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27759,6 +28537,7 @@ def register_expanded_130(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27771,6 +28550,7 @@ def register_expanded_130(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27785,7 +28565,7 @@ def register_expanded_130(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27805,8 +28585,9 @@ def register_expanded_131(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oyun etkinlikleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27819,6 +28600,7 @@ def register_expanded_131(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27826,10 +28608,11 @@ def register_expanded_131(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27846,6 +28629,7 @@ def register_expanded_131(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27857,6 +28641,7 @@ def register_expanded_131(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27869,6 +28654,7 @@ def register_expanded_131(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27883,7 +28669,7 @@ def register_expanded_131(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -27903,8 +28689,9 @@ def register_expanded_132(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir oyun takimlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -27917,6 +28704,7 @@ def register_expanded_132(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -27924,10 +28712,11 @@ def register_expanded_132(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27944,6 +28733,7 @@ def register_expanded_132(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -27955,6 +28745,7 @@ def register_expanded_132(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -27967,6 +28758,7 @@ def register_expanded_132(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -27981,7 +28773,7 @@ def register_expanded_132(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28001,8 +28793,9 @@ def register_expanded_133(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir yazilim kaynaklari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28015,6 +28808,7 @@ def register_expanded_133(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28022,10 +28816,11 @@ def register_expanded_133(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28042,6 +28837,7 @@ def register_expanded_133(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28053,6 +28849,7 @@ def register_expanded_133(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28065,6 +28862,7 @@ def register_expanded_133(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28079,7 +28877,7 @@ def register_expanded_133(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28099,8 +28897,9 @@ def register_expanded_134(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir api arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28113,6 +28912,7 @@ def register_expanded_134(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28120,10 +28920,11 @@ def register_expanded_134(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28140,6 +28941,7 @@ def register_expanded_134(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28151,6 +28953,7 @@ def register_expanded_134(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28163,6 +28966,7 @@ def register_expanded_134(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28177,7 +28981,7 @@ def register_expanded_134(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28197,8 +29001,9 @@ def register_expanded_135(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir veritabani notlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28211,6 +29016,7 @@ def register_expanded_135(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28218,10 +29024,11 @@ def register_expanded_135(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28238,6 +29045,7 @@ def register_expanded_135(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28249,6 +29057,7 @@ def register_expanded_135(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28261,6 +29070,7 @@ def register_expanded_135(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28275,7 +29085,7 @@ def register_expanded_135(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28295,8 +29105,9 @@ def register_expanded_136(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir linux kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28309,6 +29120,7 @@ def register_expanded_136(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28316,10 +29128,11 @@ def register_expanded_136(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28336,6 +29149,7 @@ def register_expanded_136(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28347,6 +29161,7 @@ def register_expanded_136(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28359,6 +29174,7 @@ def register_expanded_136(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28373,7 +29189,7 @@ def register_expanded_136(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28393,8 +29209,9 @@ def register_expanded_137(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir siber farkindalik kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28407,6 +29224,7 @@ def register_expanded_137(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28414,10 +29232,11 @@ def register_expanded_137(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28434,6 +29253,7 @@ def register_expanded_137(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28445,6 +29265,7 @@ def register_expanded_137(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28457,6 +29278,7 @@ def register_expanded_137(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28471,7 +29293,7 @@ def register_expanded_137(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28491,8 +29313,9 @@ def register_expanded_138(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir donanim arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28505,6 +29328,7 @@ def register_expanded_138(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28512,10 +29336,11 @@ def register_expanded_138(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28532,6 +29357,7 @@ def register_expanded_138(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28543,6 +29369,7 @@ def register_expanded_138(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28555,6 +29382,7 @@ def register_expanded_138(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28569,7 +29397,7 @@ def register_expanded_138(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28589,8 +29417,9 @@ def register_expanded_139(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir mobil uygulamalar kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28603,6 +29432,7 @@ def register_expanded_139(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28610,10 +29440,11 @@ def register_expanded_139(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28630,6 +29461,7 @@ def register_expanded_139(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28641,6 +29473,7 @@ def register_expanded_139(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28653,6 +29486,7 @@ def register_expanded_139(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28667,7 +29501,7 @@ def register_expanded_139(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28687,8 +29521,9 @@ def register_expanded_140(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir yapay zeka kulubu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28701,6 +29536,7 @@ def register_expanded_140(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28708,10 +29544,11 @@ def register_expanded_140(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28728,6 +29565,7 @@ def register_expanded_140(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28739,6 +29577,7 @@ def register_expanded_140(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28751,6 +29590,7 @@ def register_expanded_140(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28765,7 +29605,7 @@ def register_expanded_140(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28785,8 +29625,9 @@ def register_expanded_141(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir veri bilimi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28799,6 +29640,7 @@ def register_expanded_141(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28806,10 +29648,11 @@ def register_expanded_141(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28826,6 +29669,7 @@ def register_expanded_141(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28837,6 +29681,7 @@ def register_expanded_141(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28849,6 +29694,7 @@ def register_expanded_141(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28863,7 +29709,7 @@ def register_expanded_141(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28883,8 +29729,9 @@ def register_expanded_142(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir makine ogrenmesi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28897,6 +29744,7 @@ def register_expanded_142(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -28904,10 +29752,11 @@ def register_expanded_142(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28924,6 +29773,7 @@ def register_expanded_142(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -28935,6 +29785,7 @@ def register_expanded_142(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -28947,6 +29798,7 @@ def register_expanded_142(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -28961,7 +29813,7 @@ def register_expanded_142(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -28981,8 +29833,9 @@ def register_expanded_143(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir bulut teknolojileri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -28995,6 +29848,7 @@ def register_expanded_143(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29002,10 +29856,11 @@ def register_expanded_143(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29022,6 +29877,7 @@ def register_expanded_143(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29033,6 +29889,7 @@ def register_expanded_143(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29045,6 +29902,7 @@ def register_expanded_143(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29059,7 +29917,7 @@ def register_expanded_143(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -29079,8 +29937,9 @@ def register_expanded_144(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir ag teknolojileri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -29093,6 +29952,7 @@ def register_expanded_144(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29100,10 +29960,11 @@ def register_expanded_144(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29120,6 +29981,7 @@ def register_expanded_144(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29131,6 +29993,7 @@ def register_expanded_144(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29143,6 +30006,7 @@ def register_expanded_144(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29157,7 +30021,7 @@ def register_expanded_144(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -29177,8 +30041,9 @@ def register_expanded_145(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir acik kaynak kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -29191,6 +30056,7 @@ def register_expanded_145(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29198,10 +30064,11 @@ def register_expanded_145(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29218,6 +30085,7 @@ def register_expanded_145(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29229,6 +30097,7 @@ def register_expanded_145(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29241,6 +30110,7 @@ def register_expanded_145(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29255,7 +30125,7 @@ def register_expanded_145(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -29275,8 +30145,9 @@ def register_expanded_146(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir proje gunlugu kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -29289,6 +30160,7 @@ def register_expanded_146(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29296,10 +30168,11 @@ def register_expanded_146(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29316,6 +30189,7 @@ def register_expanded_146(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29327,6 +30201,7 @@ def register_expanded_146(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29339,6 +30214,7 @@ def register_expanded_146(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29353,7 +30229,7 @@ def register_expanded_146(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -29373,8 +30249,9 @@ def register_expanded_147(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir surum notlari kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -29387,6 +30264,7 @@ def register_expanded_147(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29394,10 +30272,11 @@ def register_expanded_147(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29414,6 +30293,7 @@ def register_expanded_147(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29425,6 +30305,7 @@ def register_expanded_147(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29437,6 +30318,7 @@ def register_expanded_147(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29451,7 +30333,7 @@ def register_expanded_147(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -29471,8 +30353,9 @@ def register_expanded_148(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir hata cozumleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -29485,6 +30368,7 @@ def register_expanded_148(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29492,10 +30376,11 @@ def register_expanded_148(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29512,6 +30397,7 @@ def register_expanded_148(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29523,6 +30409,7 @@ def register_expanded_148(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29535,6 +30422,7 @@ def register_expanded_148(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29549,7 +30437,7 @@ def register_expanded_148(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -29569,8 +30457,9 @@ def register_expanded_149(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir kod ornekleri kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -29583,6 +30472,7 @@ def register_expanded_149(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29590,10 +30480,11 @@ def register_expanded_149(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29610,6 +30501,7 @@ def register_expanded_149(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29621,6 +30513,7 @@ def register_expanded_149(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29633,6 +30526,7 @@ def register_expanded_149(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29647,7 +30541,7 @@ def register_expanded_149(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
@@ -29667,8 +30561,9 @@ def register_expanded_150(parent, db_cursor):
     def format_record(row):
         record_id, title, body, category, owner, created = row
         preview = " ".join((body or "").split())[:180]
-        return f"**#{record_id} · {title}**\\n{category} · <@{owner}>\\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
+        return f"**#{record_id} · {title}**\n{category} · <@{owner}>\n{preview or 'Açıklama yok'} · {created:%d.%m.%Y}"
     @group.command(name="ekle", description="Yeni bir komut arsivi kaydı oluştur.")
+    @app_commands.guild_only()
     async def add_record(interaction: discord.Interaction, baslik: str, aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(baslik)
         body_value = clean_body(aciklama)
@@ -29681,6 +30576,7 @@ def register_expanded_150(parent, db_cursor):
             new_id = cur.fetchone()[0]
         await interaction.response.send_message(f"{feature_title} kaydı oluşturuldu: **#{new_id}**", ephemeral=True)
     @group.command(name="liste", description="Bu alandaki son kayıtları göster.")
+    @app_commands.guild_only()
     async def list_records(interaction: discord.Interaction, adet: app_commands.Range[int, 1, 10] = 5):
         with db_cursor() as (_, cur):
             cur.execute("SELECT id,title,body,category,user_id,created_at FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s ORDER BY created_at DESC,id DESC LIMIT %s",
@@ -29688,10 +30584,11 @@ def register_expanded_150(parent, db_cursor):
             rows = cur.fetchall()
         if not rows:
             return await interaction.response.send_message(f"{feature_title} alanında henüz kayıt yok.", ephemeral=True)
-        content = "\\n\\n".join(format_record(row) for row in rows)
-        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\\n\\n{content}"[:1950],
+        content = "\n\n".join(format_record(row) for row in rows)
+        await interaction.response.send_message(f"**{feature_title} · Son kayıtlar**\n\n{content}"[:1950],
                                                 ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="detay", description="Kayıt numarasıyla ayrıntıları görüntüle.")
+    @app_commands.guild_only()
     async def show_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29708,6 +30605,7 @@ def register_expanded_150(parent, db_cursor):
         embed.set_footer(text=f"Oluşturulma {row[5]:%d.%m.%Y %H:%M} · Güncelleme {row[6]:%d.%m.%Y %H:%M}")
         await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     @group.command(name="sil", description="Yalnızca kendi kaydını sil.")
+    @app_commands.guild_only()
     async def delete_record(interaction: discord.Interaction, kayit_no: int):
         if kayit_no < 1:
             return await interaction.response.send_message("Kayıt numarası pozitif olmalı.", ephemeral=True)
@@ -29719,6 +30617,7 @@ def register_expanded_150(parent, db_cursor):
             return await interaction.response.send_message("Kayıt yok veya bu kayıt sana ait değil.", ephemeral=True)
         await interaction.response.send_message(f"{feature_title} kaydı silindi.", ephemeral=True)
     @group.command(name="duzenle", description="Kendi kaydının içeriğini güncelle.")
+    @app_commands.guild_only()
     async def edit_record(interaction: discord.Interaction, kayit_no: int, yeni_baslik: str, yeni_aciklama: str, kategori: str = "Genel"):
         title_value = clean_title(yeni_baslik)
         body_value = clean_body(yeni_aciklama)
@@ -29731,6 +30630,7 @@ def register_expanded_150(parent, db_cursor):
             changed = cur.rowcount
         await interaction.response.send_message("Kayıt güncellendi." if changed else "Kayıt bulunamadı veya sana ait değil.", ephemeral=True)
     @group.command(name="istatistik", description="Kayıt ve katkı istatistiklerini göster.")
+    @app_commands.guild_only()
     async def record_stats(interaction: discord.Interaction):
         with db_cursor() as (_, cur):
             cur.execute("SELECT COUNT(*),COUNT(DISTINCT user_id),COUNT(DISTINCT category),MAX(created_at) FROM universal_community_entries WHERE guild_id=%s AND feature_key=%s",
@@ -29745,7 +30645,7 @@ def register_expanded_150(parent, db_cursor):
         embed.add_field(name="Kategori", value=str(categories), inline=True)
         embed.add_field(name="Son kayıt", value=latest.strftime("%d.%m.%Y %H:%M") if latest else "Henüz yok", inline=False)
         if popular:
-            embed.add_field(name="En çok kullanılan kategoriler", value="\\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
+            embed.add_field(name="En çok kullanılan kategoriler", value="\n".join(f"• {name}: {count}" for name,count in popular), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     parent.add_command(group)
     return group
