@@ -4313,7 +4313,7 @@ def register_community_reputation(tree,client,db_cursor):
         if not rows: return await interaction.response.send_message("Henüz teşekkür almadın.",ephemeral=True)
         lines=[f"• <@{uid}> — {msg} ({when:%d.%m})" for uid,msg,when in rows]
         await interaction.response.send_message("💬 **Teşekkür geçmişin**\n"+"\n".join(lines),ephemeral=True)
-    expanded_category_roots[0].add_command(group)
+    tree.add_command(group)
     return True
 
 
@@ -4384,7 +4384,7 @@ def register_creator_market(tree,client,db_cursor):
             cur.execute("UPDATE cm_orders SET status=%s WHERE id=%s AND seller_id=%s AND status='requested' RETURNING id",(durum,teklif_id,interaction.user.id))
             row=cur.fetchone()
         await interaction.response.send_message("Teklif durumu güncellendi." if row else "Teklif bulunamadı veya sana ait değil.",ephemeral=True)
-    expanded_category_roots[1].add_command(group)
+    tree.add_command(group)
     return True
 
 
@@ -4442,7 +4442,7 @@ def register_custom_roles(tree,client,db_cursor):
             cur.execute("UPDATE cr_catalog SET enabled=FALSE WHERE guild_id=%s AND role_id=%s RETURNING role_id",(interaction.guild_id,rol.id))
             row=cur.fetchone()
         await interaction.response.send_message("Rol katalogdan çıkarıldı." if row else "Katalog kaydı yok.",ephemeral=True)
-    expanded_category_roots[2].add_command(group)
+    tree.add_command(group)
     return True
 
 
@@ -8199,7 +8199,7 @@ def register_game_center(tree,client,db_cursor):
         embed.set_thumbnail(url=target.display_avatar.url)
         await interaction.response.send_message(embed=embed)
 
-    expanded_category_roots[3].add_command(group)
+    tree.add_command(group)
     return True
 
 
@@ -8932,7 +8932,7 @@ def register_member_collection(tree,client,db_cursor):
             rows=cur.fetchall()
         if not rows: return await interaction.response.send_message("Kısayolun yok.",ephemeral=True)
         await interaction.response.send_message("Kısayolların\n"+"\n".join(f"• {k} · {d:%d.%m.%Y}" for k,d in rows),ephemeral=True)
-    expanded_category_roots[4].add_command(group)
+    tree.add_command(group)
     return True
 
 
@@ -10118,7 +10118,7 @@ def register_server_insights(tree,client,db_cursor):
     async def _record_server_insights_message(message):
         await record_message(db_cursor, message)
 
-    expanded_category_roots[0].add_command(group)
+    tree.add_command(group)
     return True
 
 async def record_message(db_cursor,message):
@@ -10217,7 +10217,7 @@ def register_server_templates(tree,client,db_cursor):
         embed.set_footer(text=f"{interaction.guild.name} • Duyuru")
         await kanal.send(embed=embed,allowed_mentions=discord.AllowedMentions.none())
         await interaction.response.send_message(f"Duyuru {kanal.mention} kanalına gönderildi.",ephemeral=True)
-    expanded_category_roots[1].add_command(group)
+    tree.add_command(group)
     return True
 
 
