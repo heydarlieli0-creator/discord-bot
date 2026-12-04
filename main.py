@@ -10915,7 +10915,7 @@ def register_personal_goals(tree,db_cursor):
         """)
     group=app_commands.Group(name="hedefler",description="Kendi hedeflerini oluştur ve ilerlemeni takip et")
     @group.command(name="ekle",description="Yeni ölçülebilir hedef oluştur.")
-    async def goal_add(interaction:discord.Interaction,baslik:str,hedef:app_commands.Range[float,0.01,100000000],birim:str="puan",aciklama:str="",son_tarih:str=""):
+    async def goal_add(interaction:discord.Interaction,baslik:str,hedef:app_commands.Range[float,0.01,100000000.0],birim:str="puan",aciklama:str="",son_tarih:str=""):
         title=" ".join(baslik.split()).strip(); unit=" ".join(birim.split()).strip()[:24]
         if not title or len(title)>120: return await interaction.response.send_message("Başlık 1-120 karakter olmalı.",ephemeral=True)
         due=None
@@ -10941,7 +10941,7 @@ def register_personal_goals(tree,db_cursor):
             lines.append(f"#{gid} **{title}** — {current:g}/{target:g} {unit} ({pct:.0f}%)"+(f" · son: {due:%d.%m.%Y}" if due else ""))
         await interaction.response.send_message("Aktif hedeflerin\n"+"\n".join(lines),ephemeral=True)
     @group.command(name="ilerleme",description="Bir hedefe ilerleme miktarı ekle.")
-    async def goal_progress(interaction:discord.Interaction,hedef_id:int,miktar:app_commands.Range[float,0.01,100000000],not_:str=""):
+    async def goal_progress(interaction:discord.Interaction,hedef_id:int,miktar:app_commands.Range[float,0.01,100000000.0],not_:str=""):
         with db_cursor() as (_,cur):
             cur.execute("SELECT title,current,target,status,unit FROM personal_goals WHERE id=%s AND guild_id=%s AND user_id=%s FOR UPDATE",(hedef_id,interaction.guild_id,interaction.user.id))
             row=cur.fetchone()
@@ -11869,7 +11869,7 @@ def register_expense_ledger(tree,db_cursor):
         """)
     group=app_commands.Group(name="harcamalarim",description="Kendi harcamalarını kaydet ve özetini gör")
     @group.command(name="ekle",description="Yeni bir harcama kaydı oluştur.")
-    async def expense_add(interaction:discord.Interaction,tutar:app_commands.Range[float,0.01,100000000],para_birimi:str="TRY",kategori:str="genel",aciklama:str=""):
+    async def expense_add(interaction:discord.Interaction,tutar:app_commands.Range[float,0.01,100000000.0],para_birimi:str="TRY",kategori:str="genel",aciklama:str=""):
         currency=para_birimi.strip().upper()
         if currency not in {"TRY","AZN","USD","EUR","GBP"} or len(kategori)>40 or len(aciklama)>180: return await interaction.response.send_message("Para birimi TRY, AZN, USD, EUR veya GBP olmalı; kategori/açıklama çok uzun.",ephemeral=True)
         with db_cursor() as (_,cur):
