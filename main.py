@@ -27,11 +27,14 @@ def home():
    return "Bot aktif ve çalışıyor!"
 
 def run_web():
-   app.run(host='0.0.0.0', port=8080)
+   app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
 
 def keep_alive():
-   t = threading.Thread(target=run_web)
+   if os.environ.get("DISABLE_WEB_SERVER", "").strip().lower() in {"1", "true", "yes", "on"}:
+       return None
+   t = threading.Thread(target=run_web, daemon=True)
    t.start()
+   return t
 
 # API Anahtarları
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
@@ -56,6 +59,43 @@ intents.members = True
 
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
+
+# discord.Client, commands.Bot'tan farklı olarak .listen/.add_listener sunmaz.
+# Birden fazla modülün aynı olayı dinleyebilmesi için güvenli listener katmanı.
+_client_event_listeners = {}
+_client_event_dispatchers = set()
+
+async def _run_client_listener(callback, event_name, *args, **kwargs):
+    try:
+        await callback(*args, **kwargs)
+    except Exception:
+        import traceback
+        print(f"[EVENT LISTENER ERROR] {event_name} / {callback.__name__}")
+        traceback.print_exc()
+
+def _client_listen(event_name=None):
+    def decorator(callback):
+        name = event_name or callback.__name__
+        _client_event_listeners.setdefault(name, []).append(callback)
+        if name not in _client_event_dispatchers:
+            previous = getattr(client, name, None)
+
+            async def dispatcher(*args, **kwargs):
+                if previous is not None:
+                    try:
+                        await previous(*args, **kwargs)
+                    except Exception:
+                        import traceback
+                        print(f"[BASE EVENT ERROR] {name}")
+                        traceback.print_exc()
+                for listener in tuple(_client_event_listeners.get(name, ())):
+                    asyncio.create_task(_run_client_listener(listener, name, *args, **kwargs))
+
+            dispatcher.__name__ = name
+            client.event(dispatcher)
+            _client_event_dispatchers.add(name)
+        return callback
+    return decorator
 
 aktif_oyunlar = {}
 
@@ -3642,9 +3682,9 @@ def register_automation_engine(client,db_cursor):
                 status="failed"; detail=type(exc).__name__
             with db_cursor() as (_,cur):
                 cur.execute("INSERT INTO ae_runs(rule_id,user_id,status,detail) VALUES(%s,%s,%s,%s)",(rule_id,member.id,status,detail))
-    @client.listen("on_member_join")
+    @_client_listen("on_member_join")
     async def _auto_join(member): await dispatch(member.guild.id,"member_join",member)
-    @client.listen("on_member_remove")
+    @_client_listen("on_member_remove")
     async def _auto_leave(member): await dispatch(member.guild.id,"member_leave",member)
     client.dispatch_community_automation=dispatch
     return True
@@ -3729,7 +3769,7 @@ def register_background_automation(client,db_cursor):
             except Exception as exc:
                 print(f"[automation] event delivery error: {exc}")
                 await asyncio.sleep(60)
-    @client.listen("on_ready")
+    @_client_listen("on_ready")
     async def start_automation():
         if not getattr(client,"_background_automation_started",False):
             client._background_automation_started=True
@@ -3806,21 +3846,21 @@ def register_observability(client,db_cursor,interval=120):
     logger=configure_logging()
     metrics=Metrics()
     limited=RateLimitedLogger(logger)
-    @client.listen("on_ready")
+    @_client_listen("on_ready")
     async def _observe_ready():
         limited.info("ready","Bot hazır: %s sunucu",len(client.guilds))
-    @client.listen("on_message")
+    @_client_listen("on_message")
     async def _observe_message(message):
         if message.author.bot: return
         metrics.increment("messages")
-    @client.listen("on_command_completion")
+    @_client_listen("on_command_completion")
     async def _observe_prefix_command(ctx):
         metrics.increment("prefix_commands")
-    @client.listen("on_app_command_completion")
+    @_client_listen("on_app_command_completion")
     async def _observe_app_command(interaction,command):
         metrics.increment("application_commands")
         metrics.increment("command:"+command.qualified_name)
-    @client.listen("on_socket_response")
+    @_client_listen("on_socket_response")
     async def _observe_socket(payload):
         metrics.increment("gateway_events")
     async def report_loop():
@@ -3834,7 +3874,7 @@ def register_observability(client,db_cursor,interval=120):
             except Exception:
                 logger.exception("Metrics döngüsü hata verdi")
                 await asyncio.sleep(30)
-    @client.listen("on_ready")
+    @_client_listen("on_ready")
     async def _start_reporter():
         if not getattr(client,"_metrics_task_started",False):
             client._metrics_task_started=True
@@ -3881,11 +3921,11 @@ CREATE INDEX IF NOT EXISTS ca_command_name ON ca_command_usage(guild_id,command_
 """
 def register_command_audit(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_app_command_completion")
+    @_client_listen("on_app_command_completion")
     async def _command_complete(interaction,command):
         with db_cursor() as (_,cur):
             cur.execute("INSERT INTO ca_command_usage(guild_id,user_id,command_name,success) VALUES(%s,%s,%s,TRUE)",(interaction.guild_id,interaction.user.id,command.qualified_name[:100]))
-    @client.listen("on_app_command_error")
+    @_client_listen("on_app_command_error")
     async def _command_error(interaction,error):
         command=getattr(interaction,"command",None)
         name=getattr(command,"qualified_name","unknown")
@@ -4166,7 +4206,7 @@ CREATE TABLE IF NOT EXISTS cr_thanks(guild_id BIGINT NOT NULL,message_id BIGINT 
 """
 def register_community_reactions(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_raw_reaction_add")
+    @_client_listen("on_raw_reaction_add")
     async def _starboard_add(payload):
         if not payload.guild_id or payload.member and payload.member.bot: return
         guild=client.get_guild(payload.guild_id)
@@ -4205,7 +4245,7 @@ def register_community_reactions(client,db_cursor):
                 with db_cursor() as (_,cur):
                     cur.execute("INSERT INTO cr_starboard_posts(guild_id,source_message_id,starboard_message_id,stars) VALUES(%s,%s,%s,%s) ON CONFLICT(guild_id,source_message_id) DO UPDATE SET starboard_message_id=EXCLUDED.starboard_message_id,stars=EXCLUDED.stars",(payload.guild_id,message.id,posted.id,count))
         except discord.HTTPException: return
-    @client.listen("on_message")
+    @_client_listen("on_message")
     async def _thanks_listener(message):
         if not message.guild or message.author.bot: return
         if message.content.strip().lower() not in {"teşekkürler","tesekkurler","thanks","sağ ol","sagol"}: return
@@ -4473,7 +4513,7 @@ def register_daily_quests(tree,client,db_cursor):
         result=claim_reward(db_cursor,interaction.guild_id,interaction.user.id,gorev)
         if not result: return await interaction.response.send_message("Görev tamamlanmamış, zaten alınmış veya görev kodu hatalı.",ephemeral=True)
         await interaction.response.send_message(f"🎉 {result['reward']} jeton kazandın. Bakiye: {result['balance']}",ephemeral=True)
-    @client.listen("on_message")
+    @_client_listen("on_message")
     async def _quest_message(message):
         if message.guild and not message.author.bot:
             add_progress(db_cursor,message.guild.id,message.author.id,"chat_20",1)
@@ -4649,7 +4689,7 @@ def format_maintenance_report(results):
 def register_maintenance(client,db_cursor,interval_hours=24):
     import asyncio
     ensure_maintenance_schema(db_cursor)
-    @client.listen("on_ready")
+    @_client_listen("on_ready")
     async def _start_maintenance():
         if getattr(client,"_maintenance_started",False): return
         client._maintenance_started=True
@@ -4973,13 +5013,13 @@ class FeatureMetrics:
 def attach_metrics(client):
     metrics=FeatureMetrics()
     client.feature_metrics=metrics
-    @client.listen("on_app_command_completion")
+    @_client_listen("on_app_command_completion")
     async def _count_command(interaction,command):
         metrics.increment("command:"+command.qualified_name,guild_id=interaction.guild_id)
-    @client.listen("on_message")
+    @_client_listen("on_message")
     async def _count_message(message):
         if message.guild and not message.author.bot: metrics.increment("message",guild_id=message.guild.id)
-    @client.listen("on_voice_state_update")
+    @_client_listen("on_voice_state_update")
     async def _count_voice(member,before,after):
         if before.channel!=after.channel: metrics.increment("voice_change",guild_id=member.guild.id)
     return metrics
@@ -8318,7 +8358,7 @@ CREATE TABLE IF NOT EXISTS gba_sent(guild_id BIGINT NOT NULL,user_id BIGINT NOT 
 """
 def register_birthday_announcer(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_ready")
+    @_client_listen("on_ready")
     async def _birthday_worker_start():
         if getattr(client,"_birthday_worker_started",False): return
         client._birthday_worker_started=True
@@ -8358,7 +8398,7 @@ CREATE TABLE IF NOT EXISTS gd_sent(guild_id BIGINT NOT NULL,day DATE NOT NULL,me
 """
 def register_guild_digest(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_ready")
+    @_client_listen("on_ready")
     async def _start_digest():
         if getattr(client,"_guild_digest_started",False): return
         client._guild_digest_started=True
@@ -8982,7 +9022,7 @@ CREATE TABLE IF NOT EXISTS mm_config(guild_id BIGINT PRIMARY KEY,channel_id BIGI
 MILESTONES=(7,30,100,365)
 def register_member_milestones(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_member_join")
+    @_client_listen("on_member_join")
     async def _check_join_milestone(member):
         days=max(0,(discord.utils.utcnow()-member.created_at).days)
         if days<365: return
@@ -9170,7 +9210,7 @@ CREATE INDEX IF NOT EXISTS ms_streak_rank ON ms_streaks(guild_id,current_streak 
 """
 def register_member_streaks(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_message")
+    @_client_listen("on_message")
     async def _streak_message(message):
         if not message.guild or message.author.bot: return
         with db_cursor() as (_,cur):
@@ -9650,7 +9690,7 @@ CREATE TABLE IF NOT EXISTS ps_close_log(poll_id BIGINT PRIMARY KEY,closed_at TIM
 """
 def register_poll_scheduler(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_ready")
+    @_client_listen("on_ready")
     async def _start_poll_scheduler():
         if getattr(client,"_poll_scheduler_started",False): return
         client._poll_scheduler_started=True
@@ -10059,7 +10099,7 @@ def register_server_insights(tree,client,db_cursor):
             count=cur.fetchone()[0]
         await interaction.response.send_message(f"📊 {target.mention} için son 7 günde kaydedilen mesaj: **{count}**",ephemeral=True)
 
-    @client.listen("on_message")
+    @_client_listen("on_message")
     async def _record_server_insights_message(message):
         await record_message(db_cursor, message)
 
@@ -10271,7 +10311,7 @@ def register_voice_rewards(tree,client,db_cursor):
                 cur.execute("DELETE FROM vr_sessions WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
             else: cur.execute("DELETE FROM vr_optouts WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
         await interaction.response.send_message("Ses gizlilik tercihin güncellendi.",ephemeral=True)
-    @client.listen("on_voice_state_update")
+    @_client_listen("on_voice_state_update")
     async def on_voice_state_update(member,before,after):
         if member.bot or not member.guild: return
         old=before.channel.id if before.channel else None
@@ -10302,7 +10342,7 @@ CREATE TABLE IF NOT EXISTS ws_join_history(guild_id BIGINT NOT NULL,user_id BIGI
 """
 def register_welcome_system(client,db_cursor):
     with db_cursor() as (_,cur): cur.execute(DDL)
-    @client.listen("on_member_join")
+    @_client_listen("on_member_join")
     async def _welcome_member(member):
         with db_cursor() as (_,cur):
             cur.execute("SELECT welcome_channel_id,welcome_enabled,welcome_text FROM ws_config WHERE guild_id=%s",(member.guild.id,))
@@ -10316,7 +10356,7 @@ def register_welcome_system(client,db_cursor):
         embed.set_thumbnail(url=member.display_avatar.url)
         try: await channel.send(embed=embed,allowed_mentions=discord.AllowedMentions(users=True,roles=False,everyone=False))
         except (discord.Forbidden,discord.HTTPException): pass
-    @client.listen("on_member_remove")
+    @_client_listen("on_member_remove")
     async def _farewell_member(member):
         with db_cursor() as (_,cur):
             cur.execute("SELECT farewell_channel_id,farewell_enabled,farewell_text FROM ws_config WHERE guild_id=%s",(member.guild.id,))
