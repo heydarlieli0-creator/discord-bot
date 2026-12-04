@@ -8,6 +8,22 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: discordbot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d discordbot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/discordbot
+      DISABLE_WEB_SERVER: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,6 +47,18 @@ jobs:
           print("Groq and Pillow imports OK")
           print("discord.Client.listen:", hasattr(discord.Client, "listen"))
           print("discord.Client.add_listener:", hasattr(discord.Client, "add_listener"))
+          PY
+      - name: Import bot and register every command against PostgreSQL
+        run: |
+          python - <<'PY'
+          import main
+          commands = main.tree.get_commands()
+          names = [command.name for command in commands]
+          assert len(names) == len(set(names)), "Duplicate top-level commands registered"
+          assert len(commands) <= 100, f"Discord global command limit exceeded: {len(commands)}"
+          assert main.tree.get_command("anket") is not None
+          assert main.tree.get_command("anketler") is not None
+          print(f"Import OK; registered {len(commands)} top-level commands/groups.")
           PY
       - name: Verify Client listener compatibility
         run: |
