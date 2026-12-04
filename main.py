@@ -14553,6 +14553,101 @@ def register_community_awards(tree,db_cursor):
 register_community_awards(tree,db_cursor)
 
 
+
+# ===== INLINE: trivia_league.py =====
+"""Topluluk bilgi yarışması turları ve puan tablosu."""
+def register_trivia_league(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS trivia_rounds(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,host_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,status VARCHAR(12) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS trivia_questions(
+                id BIGSERIAL PRIMARY KEY,round_id BIGINT NOT NULL REFERENCES trivia_rounds(id) ON DELETE CASCADE,
+                question VARCHAR(500) NOT NULL,answer VARCHAR(180) NOT NULL,points SMALLINT NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS trivia_scores(
+                round_id BIGINT NOT NULL REFERENCES trivia_rounds(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,score INTEGER NOT NULL DEFAULT 0,answered INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(round_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS trivia_answers(
+                question_id BIGINT NOT NULL REFERENCES trivia_questions(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,correct BOOLEAN NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(question_id,user_id)
+            );
+        """)
+    group=app_commands.Group(name="bilgi_yarisi",description="Sunucu içinde sorulu bilgi yarışması düzenle")
+    @group.command(name="olustur",description="Yeni bir bilgi yarışması turu oluştur.")
+    async def trivia_create(interaction:discord.Interaction,baslik:str):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120: return await interaction.response.send_message("Başlık 1-120 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM trivia_rounds WHERE guild_id=%s AND host_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=2: return await interaction.response.send_message("En fazla 2 açık yarışma oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO trivia_rounds(guild_id,host_id,title) VALUES(%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Yarışma oluşturuldu. No: {rid}")
+    @group.command(name="soru_ekle",description="Kendi yarışmana soru ve doğru cevap ekle.")
+    async def trivia_question_add(interaction:discord.Interaction,yarisma_id:int,soru:str,cevap:str,puan:app_commands.Range[int,1,10]=1):
+        q=soru.strip(); a=cevap.strip()
+        if not q or len(q)>500 or not a or len(a)>180: return await interaction.response.send_message("Soru 1-500, cevap 1-180 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT host_id,status FROM trivia_rounds WHERE id=%s AND guild_id=%s",(yarisma_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!=interaction.user.id or row[1]!="open": return await interaction.response.send_message("Açık yarışmanın sahibi değilsin.",ephemeral=True)
+            cur.execute("SELECT COUNT(*) FROM trivia_questions WHERE round_id=%s",(yarisma_id,))
+            if cur.fetchone()[0]>=30: return await interaction.response.send_message("Bir yarışmada en fazla 30 soru olabilir.",ephemeral=True)
+            cur.execute("INSERT INTO trivia_questions(round_id,question,answer,points) VALUES(%s,%s,%s,%s) RETURNING id",(yarisma_id,q,a,puan))
+            qid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Soru eklendi. No: {qid}",ephemeral=True)
+    @group.command(name="sorular",description="Yarışmanın cevapları gizli soru listesini göster.")
+    async def trivia_questions(interaction:discord.Interaction,yarisma_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,host_id FROM trivia_rounds WHERE id=%s AND guild_id=%s",(yarisma_id,interaction.guild_id))
+            round_row=cur.fetchone()
+            if not round_row: return await interaction.response.send_message("Yarışma bulunamadı.",ephemeral=True)
+            cur.execute("SELECT id,question,points FROM trivia_questions WHERE round_id=%s ORDER BY id",(yarisma_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Yarışmada soru yok.",ephemeral=True)
+        await interaction.response.send_message("**"+round_row[0]+"**\n"+"\n".join(f"#{i} {q} · {p} puan" for i,q,p in rows),ephemeral=True)
+    @group.command(name="cevapla",description="Bir yarışma sorusuna cevap gönder; cevap sana özel kontrol edilir.")
+    async def trivia_answer(interaction:discord.Interaction,soru_id:int,cevap:str):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT q.round_id,q.answer,q.points,r.guild_id,r.status FROM trivia_questions q JOIN trivia_rounds r ON r.id=q.round_id WHERE q.id=%s",(soru_id,))
+            row=cur.fetchone()
+            if not row or row[3]!=interaction.guild_id or row[4]!="open": return await interaction.response.send_message("Açık yarışma sorusu bulunamadı.",ephemeral=True)
+            cur.execute("SELECT 1 FROM trivia_answers WHERE question_id=%s AND user_id=%s",(soru_id,interaction.user.id))
+            if cur.fetchone(): return await interaction.response.send_message("Bu soruya zaten cevap verdin.",ephemeral=True)
+            correct=" ".join(cevap.casefold().split())==" ".join(row[1].casefold().split())
+            cur.execute("INSERT INTO trivia_answers(question_id,user_id,correct) VALUES(%s,%s,%s)",(soru_id,interaction.user.id,correct))
+            cur.execute("INSERT INTO trivia_scores(round_id,user_id,score,answered) VALUES(%s,%s,%s,1) ON CONFLICT(round_id,user_id) DO UPDATE SET score=trivia_scores.score+EXCLUDED.score,answered=trivia_scores.answered+1",(row[0],interaction.user.id,row[2] if correct else 0))
+        await interaction.response.send_message("Doğru cevap! Puan kazandın." if correct else "Bu cevap doğru değil. Bir daha deneyemezsin.",ephemeral=True)
+    @group.command(name="puan_tablosu",description="Yarışmanın puan tablosunu göster.")
+    async def trivia_scores(interaction:discord.Interaction,yarisma_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title FROM trivia_rounds WHERE id=%s AND guild_id=%s",(yarisma_id,interaction.guild_id))
+            title=cur.fetchone()
+            if not title: return await interaction.response.send_message("Yarışma bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,score,answered FROM trivia_scores WHERE round_id=%s ORDER BY score DESC,answered LIMIT 15",(yarisma_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz cevap yok.",ephemeral=True)
+        await interaction.response.send_message(f"**{title[0]}** — puan tablosu\n"+"\n".join(f"{i}. <@{u}> · {s} puan · {a} cevap" for i,(u,s,a) in enumerate(rows,1)),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi bilgi yarışmanı kapat.")
+    async def trivia_close(interaction:discord.Interaction,yarisma_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE trivia_rounds SET status='closed' WHERE id=%s AND guild_id=%s AND host_id=%s AND status='open'",(yarisma_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Yarışma kapatıldı." if changed else "Açık yarışman bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_trivia_league(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
