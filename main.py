@@ -11202,6 +11202,327 @@ register_vocabulary_trainer(tree,db_cursor)
 register_watchlist_manager(tree,db_cursor)
 
 
+
+# ===== INLINE: link_vault.py =====
+"""Kişisel bağlantı arşivi ve etiketli arama."""
+def register_link_vault(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_links(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,url VARCHAR(1000) NOT NULL,description VARCHAR(400) NOT NULL DEFAULT '',
+                tag VARCHAR(40) NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(guild_id,user_id,url)
+            );
+            CREATE INDEX IF NOT EXISTS personal_links_owner ON personal_links(guild_id,user_id,created_at DESC);
+        """)
+    group=app_commands.Group(name="linklerim",description="Bağlantılarını kişisel arşivinde sakla")
+    @group.command(name="ekle",description="Bir bağlantıyı arşivine ekle.")
+    async def link_add(interaction:discord.Interaction,baslik:str,url:str,etiket:str="",aciklama:str=""):
+        import re
+        title=" ".join(baslik.split()).strip(); target=url.strip()
+        if not title or len(title)>120 or len(target)>1000 or not re.match(r"^https?://",target,re.I):
+            return await interaction.response.send_message("Başlık 1-120 karakter ve geçerli http/https bağlantısı gerekli.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_links WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=200: return await interaction.response.send_message("En fazla 200 bağlantı saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_links(guild_id,user_id,title,url,description,tag) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id,url) DO UPDATE SET title=EXCLUDED.title,description=EXCLUDED.description,tag=EXCLUDED.tag RETURNING id",(interaction.guild_id,interaction.user.id,title,target,(aciklama or "")[:400],(etiket or "")[:40]))
+            lid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Bağlantı kaydedildi. No: {lid}",ephemeral=True)
+    @group.command(name="liste",description="Kaydettiğin bağlantıları göster.")
+    async def link_list(interaction:discord.Interaction,etiket:str=""):
+        with db_cursor() as (_,cur):
+            if etiket.strip(): cur.execute("SELECT id,title,url,tag FROM personal_links WHERE guild_id=%s AND user_id=%s AND LOWER(tag)=LOWER(%s) ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,interaction.user.id,etiket.strip()[:40]))
+            else: cur.execute("SELECT id,title,url,tag FROM personal_links WHERE guild_id=%s AND user_id=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bağlantı bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Bağlantı arşivin\n"+"\n".join(f"#{i} **{t}** · <{u}>"+(f" · {tag}" if tag else "") for i,t,u,tag in rows),ephemeral=True)
+    @group.command(name="ara",description="Başlık, açıklama veya etikette bağlantı ara.")
+    async def link_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,url FROM personal_links WHERE guild_id=%s AND user_id=%s AND (title ILIKE %s OR description ILIKE %s OR tag ILIKE %s) ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id,*([f"%{term}%"]*3)))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen bağlantı yok.",ephemeral=True)
+        await interaction.response.send_message("Arama sonuçları\n"+"\n".join(f"#{i} {t} · <{u}>" for i,t,u in rows),ephemeral=True)
+    @group.command(name="detay",description="Bağlantı açıklamasını görüntüle.")
+    async def link_detail(interaction:discord.Interaction,link_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,url,description,tag,created_at FROM personal_links WHERE id=%s AND guild_id=%s AND user_id=%s",(link_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Bağlantı bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],url=row[1],description=row[2] or "Açıklama yok.",color=discord.Color.blue())
+        embed.add_field(name="Etiket",value=row[3] or "Yok"); embed.set_footer(text=f"Eklendi: {row[4]:%d.%m.%Y}")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sil",description="Arşivinden bir bağlantıyı sil.")
+    async def link_delete(interaction:discord.Interaction,link_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_links WHERE id=%s AND guild_id=%s AND user_id=%s",(link_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Bağlantı silindi." if changed else "Bağlantı bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Bağlantı arşivinin özetini göster.")
+    async def link_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COUNT(DISTINCT tag) FILTER(WHERE tag<>''),MAX(created_at) FROM personal_links WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            total,tags,last=cur.fetchone()
+        embed=discord.Embed(title="Bağlantı arşivi",color=discord.Color.blue())
+        embed.add_field(name="Bağlantı",value=str(total)); embed.add_field(name="Etiket",value=str(tags))
+        embed.add_field(name="Son ekleme",value=last.strftime("%d.%m.%Y") if last else "Yok")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: recipe_book.py =====
+"""Kullanıcıların kendi tariflerini ve malzeme listelerini saklaması."""
+def register_recipe_book(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_recipes(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,ingredients TEXT NOT NULL,steps TEXT NOT NULL,
+                category VARCHAR(40) NOT NULL DEFAULT 'genel',prep_minutes SMALLINT,
+                servings SMALLINT NOT NULL DEFAULT 1,note VARCHAR(400) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS personal_recipes_owner ON personal_recipes(guild_id,user_id,category,title);
+        """)
+    group=app_commands.Group(name="tariflerim",description="Kendi tarif defterini oluştur")
+    @group.command(name="ekle",description="Yeni bir tarif kaydet.")
+    async def recipe_add(interaction:discord.Interaction,baslik:str,malzemeler:str,adimlar:str,kategori:str="genel",sure:app_commands.Range[int,1,1440]=30,porsiyon:app_commands.Range[int,1,50]=2):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or not malzemeler.strip() or len(malzemeler)>1800 or not adimlar.strip() or len(adimlar)>2500:
+            return await interaction.response.send_message("Başlık, malzeme veya adım bilgileri geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_recipes WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=80: return await interaction.response.send_message("En fazla 80 tarif saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_recipes(guild_id,user_id,title,ingredients,steps,category,prep_minutes,servings) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,malzemeler.strip(),adimlar.strip(),(kategori or "genel")[:40],sure,porsiyon))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Tarif kaydedildi: {title} (no: {rid})",ephemeral=True)
+    @group.command(name="liste",description="Tariflerini kategoriye göre listele.")
+    async def recipe_list(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori.strip(): cur.execute("SELECT id,title,category,prep_minutes,servings FROM personal_recipes WHERE guild_id=%s AND user_id=%s AND LOWER(category)=LOWER(%s) ORDER BY title LIMIT 25",(interaction.guild_id,interaction.user.id,kategori.strip()[:40]))
+            else: cur.execute("SELECT id,title,category,prep_minutes,servings FROM personal_recipes WHERE guild_id=%s AND user_id=%s ORDER BY updated_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Tarif bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Tarif defterin\n"+"\n".join(f"#{i} **{t}** · {c} · {m or '?'} dk · {p} porsiyon" for i,t,c,m,p in rows),ephemeral=True)
+    @group.command(name="detay",description="Tarifin malzemelerini ve yapılışını göster.")
+    async def recipe_detail(interaction:discord.Interaction,tarif_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,ingredients,steps,category,prep_minutes,servings,note FROM personal_recipes WHERE id=%s AND guild_id=%s AND user_id=%s",(tarif_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Tarif bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],color=discord.Color.orange())
+        embed.add_field(name="Malzemeler",value=row[1][:1024],inline=False)
+        embed.add_field(name="Yapılış",value=row[2][:1024],inline=False)
+        embed.add_field(name="Kategori / süre",value=f"{row[3]} · {row[4] or '?'} dakika")
+        embed.add_field(name="Porsiyon",value=str(row[5]))
+        if row[6]: embed.add_field(name="Not",value=row[6][:1024],inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="duzenle",description="Tarifinin içeriğini güncelle.")
+    async def recipe_edit(interaction:discord.Interaction,tarif_id:int,baslik:str,malzemeler:str,adimlar:str):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or not malzemeler.strip() or len(malzemeler)>1800 or not adimlar.strip() or len(adimlar)>2500:
+            return await interaction.response.send_message("Tarif bilgileri geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_recipes SET title=%s,ingredients=%s,steps=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s",(title,malzemeler.strip(),adimlar.strip(),tarif_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Tarif güncellendi." if changed else "Tarif bulunamadı.",ephemeral=True)
+    @group.command(name="ara",description="Tarif başlığı veya malzemelerinde ara.")
+    async def recipe_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,category FROM personal_recipes WHERE guild_id=%s AND user_id=%s AND (title ILIKE %s OR ingredients ILIKE %s) ORDER BY title LIMIT 15",(interaction.guild_id,interaction.user.id,f"%{term}%",f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen tarif bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Tarif araması\n"+"\n".join(f"#{i} {t} · {c}" for i,t,c in rows),ephemeral=True)
+    @group.command(name="sil",description="Tarifini defterinden sil.")
+    async def recipe_delete(interaction:discord.Interaction,tarif_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_recipes WHERE id=%s AND guild_id=%s AND user_id=%s",(tarif_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Tarif silindi." if changed else "Tarif bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Tarif defterinin özetini göster.")
+    async def recipe_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COUNT(DISTINCT category),ROUND(AVG(prep_minutes)) FROM personal_recipes WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            total,categories,avg=cur.fetchone()
+            cur.execute("SELECT category,COUNT(*) FROM personal_recipes WHERE guild_id=%s AND user_id=%s GROUP BY category ORDER BY COUNT(*) DESC LIMIT 5",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        embed=discord.Embed(title="Tarif defteri istatistikleri",color=discord.Color.orange())
+        embed.add_field(name="Tarif",value=str(total)); embed.add_field(name="Kategori",value=str(categories)); embed.add_field(name="Ortalama süre",value=f"{avg} dk" if avg else "Yok")
+        if rows: embed.add_field(name="Kategoriler",value="\n".join(f"{c}: {n}" for c,n in rows),inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: idea_journal.py =====
+"""Fikirleri özel olarak kaydetme, durumlandırma ve arşivleme."""
+def register_idea_journal(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_ideas(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,body VARCHAR(1800) NOT NULL DEFAULT '',
+                category VARCHAR(40) NOT NULL DEFAULT 'genel',status VARCHAR(16) NOT NULL DEFAULT 'yeni',
+                priority SMALLINT NOT NULL DEFAULT 2,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(status IN ('yeni','gelistiriliyor','uygulandi','arsiv')),
+                CHECK(priority BETWEEN 1 AND 3)
+            );
+            CREATE INDEX IF NOT EXISTS personal_ideas_owner ON personal_ideas(guild_id,user_id,status,priority DESC,updated_at DESC);
+        """)
+    group=app_commands.Group(name="fikirlerim",description="Fikirlerini kaydet, sırala ve takip et")
+    @group.command(name="ekle",description="Yeni bir fikir kaydet.")
+    async def idea_add(interaction:discord.Interaction,baslik:str,aciklama:str="",kategori:str="genel",oncelik:app_commands.Range[int,1,3]=2):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or len(aciklama)>1800: return await interaction.response.send_message("Başlık 1-120, açıklama en fazla 1800 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_ideas WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=200: return await interaction.response.send_message("En fazla 200 fikir saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_ideas(guild_id,user_id,title,body,category,priority) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,(aciklama or "")[:1800],(kategori or "genel")[:40],oncelik))
+            iid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Fikir kaydedildi. No: {iid}",ephemeral=True)
+    @group.command(name="liste",description="Fikirlerini durum ve önceliğe göre listele.")
+    async def idea_list(interaction:discord.Interaction,durum:str="hepsi"):
+        if durum not in {"hepsi","yeni","gelistiriliyor","uygulandi","arsiv"}: return await interaction.response.send_message("Geçersiz durum filtresi.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            if durum=="hepsi": cur.execute("SELECT id,title,category,status,priority FROM personal_ideas WHERE guild_id=%s AND user_id=%s ORDER BY priority DESC,updated_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id))
+            else: cur.execute("SELECT id,title,category,status,priority FROM personal_ideas WHERE guild_id=%s AND user_id=%s AND status=%s ORDER BY priority DESC,updated_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id,durum))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Fikir bulunamadı.",ephemeral=True)
+        priority_names={1:"Düşük",2:"Normal",3:"Yüksek"}
+        await interaction.response.send_message("Fikir defterin\n"+"\n".join(f"#{i} **{t}** · {c} · {s} · {priority_names[p]}" for i,t,c,s,p in rows),ephemeral=True)
+    @group.command(name="durum",description="Bir fikrinin durumunu değiştir.")
+    async def idea_status(interaction:discord.Interaction,fikir_id:int,durum:str):
+        if durum not in {"yeni","gelistiriliyor","uygulandi","arsiv"}: return await interaction.response.send_message("Durum yeni, gelistiriliyor, uygulandi veya arsiv olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_ideas SET status=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s",(durum,fikir_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Fikir durumu güncellendi." if changed else "Fikir bulunamadı.",ephemeral=True)
+    @group.command(name="detay",description="Fikrinin açıklamasını ve durumunu göster.")
+    async def idea_detail(interaction:discord.Interaction,fikir_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,body,category,status,priority,created_at,updated_at FROM personal_ideas WHERE id=%s AND guild_id=%s AND user_id=%s",(fikir_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Fikir bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1] or "Açıklama yok.",color=discord.Color.gold())
+        embed.add_field(name="Kategori",value=row[2]); embed.add_field(name="Durum",value=row[3]); embed.add_field(name="Öncelik",value=str(row[4]))
+        embed.set_footer(text=f"Oluşturuldu {row[5]:%d.%m.%Y} · Güncellendi {row[6]:%d.%m.%Y}")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="duzenle",description="Fikrinin başlığını ve açıklamasını düzenle.")
+    async def idea_edit(interaction:discord.Interaction,fikir_id:int,baslik:str,aciklama:str):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or len(aciklama)>1800: return await interaction.response.send_message("Başlık veya açıklama uzunluğu geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_ideas SET title=%s,body=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s",(title,aciklama,fikir_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Fikir güncellendi." if changed else "Fikir bulunamadı.",ephemeral=True)
+    @group.command(name="ara",description="Fikirlerinde kelime ara.")
+    async def idea_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,status FROM personal_ideas WHERE guild_id=%s AND user_id=%s AND (title ILIKE %s OR body ILIKE %s OR category ILIKE %s) ORDER BY updated_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id,*([f"%{term}%"]*3)))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen fikir yok.",ephemeral=True)
+        await interaction.response.send_message("Fikir araması\n"+"\n".join(f"#{i} {t} · {s}" for i,t,s in rows),ephemeral=True)
+    @group.command(name="sil",description="Bir fikrini sil.")
+    async def idea_delete(interaction:discord.Interaction,fikir_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_ideas WHERE id=%s AND guild_id=%s AND user_id=%s",(fikir_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Fikir silindi." if changed else "Fikir bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Fikirlerinin durum dağılımını göster.")
+    async def idea_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COUNT(*) FILTER(WHERE status='yeni'),COUNT(*) FILTER(WHERE status='gelistiriliyor'),COUNT(*) FILTER(WHERE status='uygulandi'),COUNT(*) FILTER(WHERE status='arsiv') FROM personal_ideas WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            values=cur.fetchone()
+        embed=discord.Embed(title="Fikir istatistiklerin",color=discord.Color.gold())
+        for name,value in zip(("Toplam","Yeni","Geliştiriliyor","Uygulandı","Arşiv"),values): embed.add_field(name=name,value=str(value))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: gratitude_journal.py =====
+"""Kişisel günlük notları ve olumlu anı arşivi."""
+def register_gratitude_journal(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_journal(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                entry_day DATE NOT NULL,title VARCHAR(100) NOT NULL,body VARCHAR(1800) NOT NULL,
+                mood VARCHAR(24) NOT NULL DEFAULT 'normal',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(guild_id,user_id,entry_day)
+            );
+            CREATE INDEX IF NOT EXISTS personal_journal_owner ON personal_journal(guild_id,user_id,entry_day DESC);
+        """)
+    group=app_commands.Group(name="gunlugum",description="Kendi günlük kayıtlarını özel olarak tut")
+    @group.command(name="yaz",description="Bugün için günlük kaydı oluştur.")
+    async def journal_write(interaction:discord.Interaction,baslik:str,metin:str,ruh_hali:str="normal"):
+        title=" ".join(baslik.split()).strip(); body=metin.strip()
+        if not title or len(title)>100 or not body or len(body)>1800: return await interaction.response.send_message("Başlık 1-100, metin 1-1800 karakter olmalı.",ephemeral=True)
+        if ruh_hali not in {"harika","iyi","normal","yorgun","stresli"}: return await interaction.response.send_message("Ruh hali harika, iyi, normal, yorgun veya stresli olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO personal_journal(guild_id,user_id,entry_day,title,body,mood) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id,entry_day) DO UPDATE SET title=EXCLUDED.title,body=EXCLUDED.body,mood=EXCLUDED.mood,created_at=NOW() RETURNING id",(interaction.guild_id,interaction.user.id,date.today(),title,body,ruh_hali))
+            jid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Günlük kaydın kaydedildi. No: {jid}",ephemeral=True)
+    @group.command(name="bugun",description="Bugünkü günlük kaydını görüntüle.")
+    async def journal_today(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,body,mood,created_at FROM personal_journal WHERE guild_id=%s AND user_id=%s AND entry_day=%s",(interaction.guild_id,interaction.user.id,date.today()))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Bugün için kayıt yok.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.teal())
+        embed.add_field(name="Ruh hali",value=row[2]); embed.set_footer(text=row[3].strftime("%d.%m.%Y %H:%M"))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="gecmis",description="Son günlük kayıtlarını listele.")
+    async def journal_history(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,entry_day,title,mood FROM personal_journal WHERE guild_id=%s AND user_id=%s ORDER BY entry_day DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz günlük kaydın yok.",ephemeral=True)
+        await interaction.response.send_message("Günlük geçmişin\n"+"\n".join(f"#{i} · {d:%d.%m.%Y} · **{t}** · {m}" for i,d,t,m in rows),ephemeral=True)
+    @group.command(name="oku",description="Bir günlük kaydını görüntüle.")
+    async def journal_read(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT entry_day,title,body,mood FROM personal_journal WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Kayıt bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[1],description=row[2],color=discord.Color.teal())
+        embed.add_field(name="Tarih",value=row[0].strftime("%d.%m.%Y")); embed.add_field(name="Ruh hali",value=row[3])
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sil",description="Bir günlük kaydını sil.")
+    async def journal_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_journal WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kayıt silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Günlük yazdığın gün sayısını göster.")
+    async def journal_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),MIN(entry_day),MAX(entry_day),COUNT(*) FILTER(WHERE mood='iyi' OR mood='harika') FROM personal_journal WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            total,first,last,positive=cur.fetchone()
+        embed=discord.Embed(title="Günlük istatistiklerin",color=discord.Color.teal())
+        embed.add_field(name="Kayıt günü",value=str(total)); embed.add_field(name="İyi/harika gün",value=str(positive))
+        embed.add_field(name="İlk kayıt",value=first.strftime("%d.%m.%Y") if first else "Yok")
+        embed.add_field(name="Son kayıt",value=last.strftime("%d.%m.%Y") if last else "Yok")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_link_vault(tree,db_cursor)
+register_recipe_book(tree,db_cursor)
+register_idea_journal(tree,db_cursor)
+register_gratitude_journal(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
