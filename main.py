@@ -13383,6 +13383,221 @@ register_text_snippets(tree,db_cursor)
 register_skill_directory(tree,db_cursor)
 
 
+
+# ===== INLINE: book_club.py =====
+"""Topluluk kitap kulübü: kitap seçimi, üyelik ve yorumlar."""
+def register_book_club(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_book_clubs(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                name VARCHAR(100) NOT NULL,book_title VARCHAR(140) NOT NULL,author VARCHAR(100) NOT NULL DEFAULT '',
+                description VARCHAR(500) NOT NULL DEFAULT '',status VARCHAR(16) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS community_book_members(
+                club_id BIGINT NOT NULL REFERENCES community_book_clubs(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(club_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS community_book_reviews(
+                id BIGSERIAL PRIMARY KEY,club_id BIGINT NOT NULL REFERENCES community_book_clubs(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,review VARCHAR(900) NOT NULL,rating SMALLINT CHECK(rating BETWEEN 1 AND 5),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(club_id,user_id)
+            );
+        """)
+    group=app_commands.Group(name="kitap_kulubu",description="Sunucuda kitap kulübü oluştur ve tartışmalara katıl")
+    @group.command(name="olustur",description="Bir kitap için okuma kulübü oluştur.")
+    async def club_create(interaction:discord.Interaction,ad:str,kitap:str,yazar:str="",aciklama:str=""):
+        name=" ".join(ad.split()).strip(); title=" ".join(kitap.split()).strip()
+        if not name or len(name)>100 or not title or len(title)>140 or len(yazar)>100 or len(aciklama)>500: return await interaction.response.send_message("Kulüp, kitap veya açıklama bilgileri geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_book_clubs WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık kitap kulübü oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_book_clubs(guild_id,owner_id,name,book_title,author,description) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,name,title,(yazar or "")[:100],(aciklama or "")[:500]))
+            cid=cur.fetchone()[0]
+            cur.execute("INSERT INTO community_book_members(club_id,user_id) VALUES(%s,%s)",(cid,interaction.user.id))
+        await interaction.response.send_message(f"Kitap kulübü oluşturuldu. No: {cid}")
+    @group.command(name="liste",description="Açık kitap kulüplerini listele.")
+    async def club_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.id,c.name,c.book_title,c.author,c.owner_id,COUNT(m.user_id) FROM community_book_clubs c LEFT JOIN community_book_members m ON m.club_id=c.id WHERE c.guild_id=%s AND c.status='open' GROUP BY c.id ORDER BY c.created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık kitap kulübü yok.",ephemeral=True)
+        await interaction.response.send_message("Kitap kulüpleri\n"+"\n".join(f"#{i} **{n}** · {b}"+(f" — {a}" if a else "")+f" · {count} üye · <@{o}>" for i,n,b,a,o,count in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Açık kitap kulübüne katıl.")
+    async def club_join(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM community_book_clubs WHERE id=%s AND guild_id=%s",(kulup_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık kulüp bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO community_book_members(club_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(kulup_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kitap kulübüne katıldın." if changed else "Zaten kulüp üyesisin.",ephemeral=True)
+    @group.command(name="yorum",description="Üyesi olduğun kitap kulübüne yorum ve puan bırak.")
+    async def club_review(interaction:discord.Interaction,kulup_id:int,yorum:str,puan:app_commands.Range[int,1,5]=5):
+        body=yorum.strip()
+        if not body or len(body)>900: return await interaction.response.send_message("Yorum 1-900 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM community_book_members WHERE club_id=%s AND user_id=%s",(kulup_id,interaction.user.id))
+            if not cur.fetchone(): return await interaction.response.send_message("Yorum bırakmak için kulüp üyesi olmalısın.",ephemeral=True)
+            cur.execute("INSERT INTO community_book_reviews(club_id,user_id,review,rating) VALUES(%s,%s,%s,%s) ON CONFLICT(club_id,user_id) DO UPDATE SET review=EXCLUDED.review,rating=EXCLUDED.rating,created_at=NOW()",(kulup_id,interaction.user.id,body,puan))
+        await interaction.response.send_message("Kitap yorumun kaydedildi.",ephemeral=True)
+    @group.command(name="yorumlar",description="Kitap kulübü üyelerinin yorumlarını gör.")
+    async def club_reviews(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM community_book_clubs WHERE id=%s AND guild_id=%s",(kulup_id,interaction.guild_id))
+            if not cur.fetchone(): return await interaction.response.send_message("Kulüp bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,review,rating FROM community_book_reviews WHERE club_id=%s ORDER BY created_at DESC LIMIT 12",(kulup_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz yorum yok.",ephemeral=True)
+        await interaction.response.send_message("Kitap kulübü yorumları\n"+"\n\n".join(f"<@{u}> · {r}/5\n{v}" for u,v,r in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi kitap kulübünü kapat.")
+    async def club_close(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_book_clubs SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(kulup_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kitap kulübü kapatıldı." if changed else "Açık kulübün bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: community_showcase.py =====
+"""Üyelerin proje, sanat ve üretim bağlantılarını gönüllü paylaşma alanı."""
+def register_community_showcase(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_showcase(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,description VARCHAR(700) NOT NULL DEFAULT '',
+                url VARCHAR(1000) NOT NULL,category VARCHAR(32) NOT NULL DEFAULT 'diger',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS community_showcase_feed ON community_showcase(guild_id,category,created_at DESC);
+        """)
+    group=app_commands.Group(name="sergim",description="Projelerini ve çalışmalarını toplulukla paylaş")
+    @group.command(name="paylas",description="Bir çalışmanı veya proje bağlantını paylaş.")
+    async def showcase_submit(interaction:discord.Interaction,baslik:str,url:str,aciklama:str="",kategori:str="diger"):
+        import re
+        title=" ".join(baslik.split()).strip(); target=url.strip()
+        if not title or len(title)>120 or len(target)>1000 or not re.match(r"^https?://",target,re.I) or len(aciklama)>700: return await interaction.response.send_message("Başlık, bağlantı veya açıklama geçersiz.",ephemeral=True)
+        if kategori not in {"tasarim","yazilim","yazi","fotograf","proje","diger"}: return await interaction.response.send_message("Kategori tasarim, yazilim, yazi, fotograf, proje veya diger olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_showcase WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=30: return await interaction.response.send_message("En fazla 30 paylaşım yapabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_showcase(guild_id,user_id,title,description,url,category) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,(aciklama or "")[:700],target,kategori))
+            sid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Paylaşımın sergiye eklendi. No: {sid}")
+    @group.command(name="liste",description="Topluluk paylaşımlarını kategoriye göre göster.")
+    async def showcase_list(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori.strip(): cur.execute("SELECT id,title,user_id,url,category FROM community_showcase WHERE guild_id=%s AND category=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,kategori.strip()[:32]))
+            else: cur.execute("SELECT id,title,user_id,url,category FROM community_showcase WHERE guild_id=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Paylaşım bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Topluluk sergisi\n"+"\n".join(f"#{i} **{t}** · {c} · <@{u}> · <{url}>" for i,t,u,url,c in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="detay",description="Bir paylaşımın açıklamasını görüntüle.")
+    async def showcase_detail(interaction:discord.Interaction,paylasim_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,description,url,category,user_id,created_at FROM community_showcase WHERE id=%s AND guild_id=%s",(paylasim_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Paylaşım bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],url=row[2],description=row[1] or "Açıklama yok.",color=discord.Color.purple())
+        embed.add_field(name="Kategori",value=row[3]); embed.add_field(name="Paylaşan",value=f"<@{row[4]}>")
+        embed.set_footer(text=row[5].strftime("%d.%m.%Y"))
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sil",description="Kendi paylaşımını sergiden kaldır.")
+    async def showcase_delete(interaction:discord.Interaction,paylasim_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_showcase WHERE id=%s AND guild_id=%s AND user_id=%s",(paylasim_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Paylaşım kaldırıldı." if changed else "Paylaşım bulunamadı veya sana ait değil.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: club_directory.py =====
+"""Ortak ilgi alanlarına göre üye kulüpleri rehberi."""
+def register_club_directory(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS interest_clubs(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                name VARCHAR(90) NOT NULL,topic VARCHAR(100) NOT NULL,description VARCHAR(400) NOT NULL DEFAULT '',
+                status VARCHAR(12) NOT NULL DEFAULT 'open',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS interest_club_members(
+                club_id BIGINT NOT NULL REFERENCES interest_clubs(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(club_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS interest_clubs_feed ON interest_clubs(guild_id,status,topic);
+        """)
+    group=app_commands.Group(name="kulupler",description="Ortak ilgi alanları için küçük topluluk kulüpleri")
+    @group.command(name="olustur",description="Yeni bir ilgi alanı kulübü oluştur.")
+    async def interest_create(interaction:discord.Interaction,ad:str,konu:str,aciklama:str=""):
+        name=" ".join(ad.split()).strip(); topic=" ".join(konu.split()).strip()
+        if not name or len(name)>90 or not topic or len(topic)>100 or len(aciklama)>400: return await interaction.response.send_message("Kulüp adı, konu veya açıklama geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM interest_clubs WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık kulüp oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO interest_clubs(guild_id,owner_id,name,topic,description) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,name,topic,(aciklama or "")[:400]))
+            cid=cur.fetchone()[0]
+            cur.execute("INSERT INTO interest_club_members(club_id,user_id) VALUES(%s,%s)",(cid,interaction.user.id))
+        await interaction.response.send_message(f"Kulüp oluşturuldu. No: {cid}")
+    @group.command(name="liste",description="Katılıma açık kulüpleri listele.")
+    async def interest_list(interaction:discord.Interaction,konu:str=""):
+        with db_cursor() as (_,cur):
+            if konu.strip(): cur.execute("SELECT c.id,c.name,c.topic,c.owner_id,COUNT(m.user_id) FROM interest_clubs c LEFT JOIN interest_club_members m ON m.club_id=c.id WHERE c.guild_id=%s AND c.status='open' AND LOWER(c.topic) LIKE LOWER(%s) GROUP BY c.id ORDER BY c.created_at DESC LIMIT 20",(interaction.guild_id,f"%{konu.strip()[:60]}%"))
+            else: cur.execute("SELECT c.id,c.name,c.topic,c.owner_id,COUNT(m.user_id) FROM interest_clubs c LEFT JOIN interest_club_members m ON m.club_id=c.id WHERE c.guild_id=%s AND c.status='open' GROUP BY c.id ORDER BY c.created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık kulüp bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("İlgi alanı kulüpleri\n"+"\n".join(f"#{i} **{n}** · {t} · {count} üye · <@{o}>" for i,n,t,o,count in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Açık bir kulübe katıl.")
+    async def interest_join(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM interest_clubs WHERE id=%s AND guild_id=%s",(kulup_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık kulüp bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO interest_club_members(club_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(kulup_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kulübe katıldın." if changed else "Zaten kulüp üyesisin.",ephemeral=True)
+    @group.command(name="uyeler",description="Bir kulübün üyelerini görüntüle.")
+    async def interest_members(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.name,c.topic,c.description,m.user_id FROM interest_clubs c LEFT JOIN interest_club_members m ON m.club_id=c.id WHERE c.id=%s AND c.guild_id=%s ORDER BY m.joined_at",(kulup_id,interaction.guild_id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Kulüp bulunamadı.",ephemeral=True)
+        name,topic,desc,_=rows[0]
+        members=[f"<@{r[3]}>" for r in rows if r[3] is not None]
+        embed=discord.Embed(title=name,description=desc or "Açıklama yok.",color=discord.Color.blurple())
+        embed.add_field(name="Konu",value=topic); embed.add_field(name=f"Üyeler ({len(members)})",value=", ".join(members)[:1024] or "Yok",inline=False)
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="ayril",description="Üyesi olduğun kulüpten ayrıl.")
+    async def interest_leave(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT owner_id FROM interest_clubs WHERE id=%s AND guild_id=%s",(kulup_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Kulüp bulunamadı.",ephemeral=True)
+            if row[0]==interaction.user.id: return await interaction.response.send_message("Kulüp sahibi önce kulübü kapatmalı.",ephemeral=True)
+            cur.execute("DELETE FROM interest_club_members WHERE club_id=%s AND user_id=%s",(kulup_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kulüpten ayrıldın." if changed else "Bu kulübün üyesi değilsin.",ephemeral=True)
+    @group.command(name="kapat",description="Kendi kulübünü kapat.")
+    async def interest_close(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE interest_clubs SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(kulup_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kulüp kapatıldı." if changed else "Açık kulübün bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_book_club(tree,db_cursor)
+register_community_showcase(tree,db_cursor)
+register_club_directory(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
