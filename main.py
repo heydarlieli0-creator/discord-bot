@@ -10333,6 +10333,205 @@ def register_voice_rewards(tree,client,db_cursor):
     return True
 
 
+
+# ===== INLINE: habit_tracker.py =====
+"""Kişisel alışkanlık takibi ve günlük ilerleme."""
+from datetime import date, timedelta
+
+def register_habit_tracker(tree, db_cursor):
+    with db_cursor() as (_, cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS habit_items(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(80) NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                active BOOLEAN NOT NULL DEFAULT TRUE
+            );
+            CREATE INDEX IF NOT EXISTS habit_items_owner ON habit_items(guild_id,user_id,active);
+            CREATE TABLE IF NOT EXISTS habit_checkins(
+                habit_id BIGINT NOT NULL REFERENCES habit_items(id) ON DELETE CASCADE,
+                guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,checkin_day DATE NOT NULL,
+                note VARCHAR(180) NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(habit_id,checkin_day)
+            );
+            CREATE INDEX IF NOT EXISTS habit_checkins_user ON habit_checkins(guild_id,user_id,checkin_day DESC);
+        """)
+    group=app_commands.Group(name="aliskanlik",description="Kişisel alışkanlık ve günlük hedef takibi")
+
+    @group.command(name="ekle",description="Takip etmek istediğin yeni bir alışkanlık oluştur.")
+    async def habit_add(interaction:discord.Interaction,ad:str):
+        title=" ".join(ad.split()).strip()
+        if not title or len(title)>80:
+            return await interaction.response.send_message("Alışkanlık adı 1-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM habit_items WHERE guild_id=%s AND user_id=%s AND active=TRUE",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=12:
+                return await interaction.response.send_message("En fazla 12 aktif alışkanlık takip edebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO habit_items(guild_id,user_id,title) VALUES(%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title))
+            hid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Alışkanlık oluşturuldu: {title} (no: {hid})",ephemeral=True)
+
+    @group.command(name="liste",description="Alışkanlıklarını ve bugünkü durumlarını göster.")
+    async def habit_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("""
+                SELECT h.id,h.title,EXISTS(SELECT 1 FROM habit_checkins c WHERE c.habit_id=h.id AND c.checkin_day=%s),
+                (SELECT COUNT(*) FROM habit_checkins c WHERE c.habit_id=h.id)
+                FROM habit_items h WHERE h.guild_id=%s AND h.user_id=%s AND h.active=TRUE ORDER BY h.id
+            """,(date.today(),interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows:
+            return await interaction.response.send_message("Henüz alışkanlık eklemedin.",ephemeral=True)
+        lines=[f"{'✅' if done else '⬜'} #{hid} {title} — {total} tamamlanma" for hid,title,done,total in rows]
+        await interaction.response.send_message("Alışkanlıkların\n"+"\n".join(lines),ephemeral=True)
+
+    @group.command(name="isaretle",description="Bir alışkanlığı bugün tamamlandı olarak işaretle.")
+    async def habit_checkin(interaction:discord.Interaction,aliskanlik_id:int,not_:str=""):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title FROM habit_items WHERE id=%s AND guild_id=%s AND user_id=%s AND active=TRUE",(aliskanlik_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+            if not row:
+                return await interaction.response.send_message("Aktif alışkanlık bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO habit_checkins(habit_id,guild_id,user_id,checkin_day,note) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                        (aliskanlik_id,interaction.guild_id,interaction.user.id,date.today(),(not_ or "")[:180]))
+            created=cur.rowcount>0
+        await interaction.response.send_message(f"{row[0]} bugün tamamlandı." if created else "Bugün zaten işaretlenmiş.",ephemeral=True)
+
+    @group.command(name="istatistik",description="Bir alışkanlığın toplam ve devam eden gün sayısını göster.")
+    async def habit_stats(interaction:discord.Interaction,aliskanlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title FROM habit_items WHERE id=%s AND guild_id=%s AND user_id=%s",(aliskanlik_id,interaction.guild_id,interaction.user.id))
+            habit=cur.fetchone()
+            if not habit:
+                return await interaction.response.send_message("Alışkanlık bulunamadı.",ephemeral=True)
+            cur.execute("SELECT checkin_day FROM habit_checkins WHERE habit_id=%s ORDER BY checkin_day DESC LIMIT 400",(aliskanlik_id,))
+            days=[x[0] for x in cur.fetchall()]
+        day_set=set(days); streak=0; cursor_day=date.today()
+        if cursor_day not in day_set: cursor_day-=timedelta(days=1)
+        while cursor_day in day_set:
+            streak+=1; cursor_day-=timedelta(days=1)
+        embed=discord.Embed(title=f"İlerleme: {habit[0]}",color=discord.Color.green())
+        embed.add_field(name="Toplam",value=str(len(days)))
+        embed.add_field(name="Mevcut seri",value=f"{streak} gün")
+        embed.add_field(name="Son kayıt",value=days[0].strftime("%d.%m.%Y") if days else "Yok")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+
+    @group.command(name="sil",description="Kendi alışkanlığını arşivle.")
+    async def habit_delete(interaction:discord.Interaction,aliskanlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE habit_items SET active=FALSE WHERE id=%s AND guild_id=%s AND user_id=%s AND active=TRUE",(aliskanlik_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Alışkanlık arşivlendi." if changed else "Alışkanlık bulunamadı.",ephemeral=True)
+
+    @group.command(name="siralama",description="Son 30 günde en çok alışkanlık tamamlayan üyeleri göster.")
+    async def habit_rank(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,COUNT(*) FROM habit_checkins WHERE guild_id=%s AND checkin_day>=CURRENT_DATE-INTERVAL '30 days' GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 10",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows:
+            return await interaction.response.send_message("Son 30 günde kayıt yok.",ephemeral=True)
+        lines=[]
+        for pos,(uid,total) in enumerate(rows,1):
+            member=interaction.guild.get_member(uid)
+            lines.append(f"{pos}. {member.display_name if member else 'Üye'} — {total}")
+        await interaction.response.send_message("Son 30 gün alışkanlık sıralaması\n"+"\n".join(lines))
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: reading_library.py =====
+"""Kitap, makale ve kurs takip listesi."""
+def register_reading_library(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS reading_library(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(140) NOT NULL,author VARCHAR(100) NOT NULL DEFAULT '',
+                kind VARCHAR(20) NOT NULL DEFAULT 'kitap',status VARCHAR(20) NOT NULL DEFAULT 'bekliyor',
+                rating SMALLINT,note VARCHAR(500) NOT NULL DEFAULT '',
+                added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(kind IN ('kitap','makale','kurs','diger')),
+                CHECK(status IN ('bekliyor','okunuyor','tamamlandi'))
+            );
+            CREATE INDEX IF NOT EXISTS reading_library_owner ON reading_library(guild_id,user_id,status,added_at DESC);
+        """)
+    group=app_commands.Group(name="okuma",description="Kitap, makale ve kurs takip listeni yönet")
+
+    @group.command(name="ekle",description="Okuma veya öğrenme listene kaynak ekle.")
+    async def reading_add(interaction:discord.Interaction,baslik:str,tur:str="kitap",yazar:str=""):
+        title=" ".join(baslik.split()).strip(); kind=tur.strip().lower()
+        if not title or len(title)>140 or kind not in {"kitap","makale","kurs","diger"}:
+            return await interaction.response.send_message("Başlık 1-140 karakter; tür kitap, makale, kurs veya diger olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM reading_library WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=100:
+                return await interaction.response.send_message("Listende en fazla 100 kaynak tutabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO reading_library(guild_id,user_id,title,author,kind) VALUES(%s,%s,%s,%s,%s) RETURNING id",
+                        (interaction.guild_id,interaction.user.id,title,(yazar or "")[:100],kind))
+            item_id=cur.fetchone()[0]
+        await interaction.response.send_message(f"Kaynak eklendi: {title} (no: {item_id})",ephemeral=True)
+
+    @group.command(name="liste",description="Kaynaklarını durumlarına göre göster.")
+    async def reading_list(interaction:discord.Interaction,durum:str="hepsi"):
+        if durum not in {"hepsi","bekliyor","okunuyor","tamamlandi"}:
+            return await interaction.response.send_message("Durum hepsi, bekliyor, okunuyor veya tamamlandi olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            if durum=="hepsi":
+                cur.execute("SELECT id,title,author,kind,status,rating FROM reading_library WHERE guild_id=%s AND user_id=%s ORDER BY updated_at DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            else:
+                cur.execute("SELECT id,title,author,kind,status,rating FROM reading_library WHERE guild_id=%s AND user_id=%s AND status=%s ORDER BY updated_at DESC LIMIT 20",(interaction.guild_id,interaction.user.id,durum))
+            rows=cur.fetchall()
+        if not rows:
+            return await interaction.response.send_message("Bu filtrede kaynak bulunamadı.",ephemeral=True)
+        labels={"bekliyor":"Bekliyor","okunuyor":"Devam ediyor","tamamlandi":"Tamamlandı"}
+        lines=[f"#{rid} {title}"+(f" — {author}" if author else "")+f"\n{kind.title()} · {labels[status]}"+(f" · {rating}/5" if rating else "") for rid,title,author,kind,status,rating in rows]
+        await interaction.response.send_message("Okuma listem\n"+"\n".join(lines),ephemeral=True)
+
+    @group.command(name="durum",description="Bir kaynağın okuma durumunu güncelle.")
+    async def reading_status(interaction:discord.Interaction,kayit_id:int,durum:str):
+        if durum not in {"bekliyor","okunuyor","tamamlandi"}:
+            return await interaction.response.send_message("Durum bekliyor, okunuyor veya tamamlandi olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE reading_library SET status=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s",(durum,kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Durum güncellendi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+
+    @group.command(name="puanla",description="Bir kaynağa 1-5 arası puan ver.")
+    async def reading_rate(interaction:discord.Interaction,kayit_id:int,puan:app_commands.Range[int,1,5],yorum:str=""):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE reading_library SET rating=%s,note=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s",(puan,(yorum or "")[:500],kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Puan kaydedildi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+
+    @group.command(name="sil",description="Kendi listenden bir kaydı sil.")
+    async def reading_remove(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM reading_library WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kayıt silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+
+    @group.command(name="istatistik",description="Okuma listendeki ilerlemeyi özetle.")
+    async def reading_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("""
+                SELECT COUNT(*),COUNT(*) FILTER(WHERE status='bekliyor'),
+                COUNT(*) FILTER(WHERE status='okunuyor'),COUNT(*) FILTER(WHERE status='tamamlandi'),
+                ROUND(AVG(rating)::numeric,1)
+                FROM reading_library WHERE guild_id=%s AND user_id=%s
+            """,(interaction.guild_id,interaction.user.id))
+            total,waiting,active,done,average=cur.fetchone()
+        embed=discord.Embed(title="Okuma istatistiklerin",color=discord.Color.blurple())
+        for label,value in [("Toplam",total),("Bekleyen",waiting),("Devam eden",active),("Tamamlanan",done),("Ortalama puan",f"{average}/5" if average is not None else "Henüz yok")]:
+            embed.add_field(name=label,value=str(value))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# Yeni moderasyon dışı özelliklerin kaydı.
+register_habit_tracker(tree,db_cursor)
+register_reading_library(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
