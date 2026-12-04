@@ -12578,6 +12578,206 @@ register_member_introductions(tree,db_cursor)
 register_study_groups(tree,db_cursor)
 
 
+
+# ===== INLINE: appreciation_wall.py =====
+"""Üyelerin birbirine teşekkür mesajı bırakabildiği topluluk panosu."""
+def register_appreciation_wall(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_appreciations(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,sender_id BIGINT NOT NULL,
+                recipient_id BIGINT NOT NULL,message VARCHAR(500) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(sender_id<>recipient_id)
+            );
+            CREATE INDEX IF NOT EXISTS community_appreciations_feed ON community_appreciations(guild_id,recipient_id,created_at DESC);
+        """)
+    group=app_commands.Group(name="tesekkur",description="Sunucudaki bir üyeye teşekkür mesajı gönder")
+    @group.command(name="gonder",description="Bir üyeye nazik bir teşekkür mesajı bırak.")
+    async def thanks_send(interaction:discord.Interaction,uye:discord.Member,mesaj:str):
+        body=mesaj.strip()
+        if uye.bot or uye.id==interaction.user.id: return await interaction.response.send_message("Kendine veya botlara teşekkür kaydı gönderemezsin.",ephemeral=True)
+        if not body or len(body)>500: return await interaction.response.send_message("Mesaj 1-500 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_appreciations WHERE guild_id=%s AND sender_id=%s AND created_at>NOW()-INTERVAL '1 hour'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=10: return await interaction.response.send_message("Saatte en fazla 10 teşekkür gönderebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_appreciations(guild_id,sender_id,recipient_id,message) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,uye.id,body))
+            aid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Teşekkürün kaydedildi. No: {aid}",ephemeral=True)
+    @group.command(name="gelen",description="Sana gönderilen teşekkürleri görüntüle.")
+    async def thanks_received(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT sender_id,message,created_at FROM community_appreciations WHERE guild_id=%s AND recipient_id=%s ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz teşekkür mesajın yok.",ephemeral=True)
+        await interaction.response.send_message("Sana gelen teşekkürler\n"+"\n\n".join(f"<@{uid}> · {d:%d.%m.%Y}\n{msg}" for uid,msg,d in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="gonderdiklerim",description="Gönderdiğin teşekkürleri listele.")
+    async def thanks_sent(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,recipient_id,message,created_at FROM community_appreciations WHERE guild_id=%s AND sender_id=%s ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Gönderdiğin teşekkür yok.",ephemeral=True)
+        await interaction.response.send_message("Gönderdiğin teşekkürler\n"+"\n".join(f"#{i} → <@{uid}> · {d:%d.%m.%Y} · {msg[:140]}" for i,uid,msg,d in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sil",description="Kendi gönderdiğin teşekkür kaydını sil.")
+    async def thanks_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_appreciations WHERE id=%s AND guild_id=%s AND sender_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Teşekkür kaydı silindi." if changed else "Kayıt bulunamadı veya sana ait değil.",ephemeral=True)
+    @group.command(name="istatistik",description="En çok teşekkür alan üyeleri göster.")
+    async def thanks_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT recipient_id,COUNT(*) FROM community_appreciations WHERE guild_id=%s AND created_at>NOW()-INTERVAL '30 days' GROUP BY recipient_id ORDER BY COUNT(*) DESC LIMIT 10",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz teşekkür kaydı yok.",ephemeral=True)
+        await interaction.response.send_message("Son 30 gün teşekkür panosu\n"+"\n".join(f"{i}. <@{uid}> — {n} teşekkür" for i,(uid,n) in enumerate(rows,1)),allowed_mentions=discord.AllowedMentions.none())
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: feedback_inbox.py =====
+"""Bot ve sunucu deneyimi için özel geri bildirim kutusu."""
+def register_feedback_inbox(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_feedback(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                category VARCHAR(24) NOT NULL,subject VARCHAR(120) NOT NULL,body VARCHAR(1600) NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'alindi',staff_note VARCHAR(500) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(category IN ('oneri','hata','fikir','diger')),
+                CHECK(status IN ('alindi','inceleniyor','cozuldu','kapatildi'))
+            );
+            CREATE INDEX IF NOT EXISTS community_feedback_feed ON community_feedback(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="geribildirim",description="Sunucu veya bot hakkında geri bildirim gönder")
+    @group.command(name="gonder",description="Geliştirme ekibine geri bildirim bırak.")
+    async def feedback_send(interaction:discord.Interaction,konu:str,mesaj:str,tur:str="oneri"):
+        subject=" ".join(konu.split()).strip(); body=mesaj.strip()
+        if tur not in {"oneri","hata","fikir","diger"} or not subject or len(subject)>120 or not body or len(body)>1600:
+            return await interaction.response.send_message("Tür oneri, hata, fikir veya diger olmalı; konu 1-120, mesaj 1-1600 karakter.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_feedback WHERE guild_id=%s AND user_id=%s AND created_at>NOW()-INTERVAL '1 day'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=5: return await interaction.response.send_message("Günde en fazla 5 geri bildirim gönderebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_feedback(guild_id,user_id,category,subject,body) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,tur,subject,body))
+            fid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Geri bildirimin kaydedildi. Takip no: {fid}",ephemeral=True)
+    @group.command(name="durum",description="Kendi geri bildiriminin durumunu kontrol et.")
+    async def feedback_status(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT category,subject,body,status,staff_note,created_at,updated_at FROM community_feedback WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Geri bildirim bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[1],description=row[2],color=discord.Color.blurple())
+        embed.add_field(name="Tür",value=row[0]); embed.add_field(name="Durum",value=row[3])
+        if row[4]: embed.add_field(name="Yetkili notu",value=row[4],inline=False)
+        embed.set_footer(text=f"Gönderildi: {row[5]:%d.%m.%Y} · Güncellendi: {row[6]:%d.%m.%Y}")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="liste",description="Kendi gönderdiğin geri bildirimleri listele.")
+    async def feedback_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,subject,category,status,created_at FROM community_feedback WHERE guild_id=%s AND user_id=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Geri bildirim kaydın yok.",ephemeral=True)
+        await interaction.response.send_message("Geri bildirim geçmişin\n"+"\n".join(f"#{i} **{s}** · {c} · {st} · {d:%d.%m.%Y}" for i,s,c,st,d in rows),ephemeral=True)
+    @group.command(name="sil",description="Kendi geri bildirimin henüz alınmış durumdaysa silebilirsin.")
+    async def feedback_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_feedback WHERE id=%s AND guild_id=%s AND user_id=%s AND status='alindi'",(kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Geri bildirim silindi." if changed else "Kayıt bulunamadı veya artık silinemiyor.",ephemeral=True)
+    @group.command(name="yonet",description="Geri bildirim durumunu güncelle (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def feedback_manage(interaction:discord.Interaction,kayit_id:int,durum:str,not_:str=""):
+        if durum not in {"alindi","inceleniyor","cozuldu","kapatildi"} or len(not_)>500: return await interaction.response.send_message("Durum veya not geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_feedback SET status=%s,staff_note=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s",(durum,(not_ or "")[:500],kayit_id,interaction.guild_id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Geri bildirim güncellendi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    @group.command(name="bekleyen",description="İncelenmeyi bekleyen geri bildirimleri göster (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def feedback_pending(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,user_id,category,subject,created_at FROM community_feedback WHERE guild_id=%s AND status IN ('alindi','inceleniyor') ORDER BY created_at LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bekleyen geri bildirim yok.",ephemeral=True)
+        await interaction.response.send_message("Bekleyen geri bildirimler\n"+"\n".join(f"#{i} <@{u}> · {c} · **{s}** · {d:%d.%m.%Y}" for i,u,c,s,d in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: daily_prompt.py =====
+"""Günlük düşünce soruları ve gönüllü yanıt arşivi."""
+def register_daily_prompt(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS daily_prompts(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,question VARCHAR(300) NOT NULL,
+                active BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS daily_prompt_answers(
+                id BIGSERIAL PRIMARY KEY,prompt_id BIGINT NOT NULL REFERENCES daily_prompts(id) ON DELETE CASCADE,
+                guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,answer VARCHAR(700) NOT NULL,
+                answer_day DATE NOT NULL DEFAULT CURRENT_DATE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(prompt_id,user_id,answer_day)
+            );
+            CREATE INDEX IF NOT EXISTS daily_prompt_feed ON daily_prompts(guild_id,active,created_at DESC);
+        """)
+    group=app_commands.Group(name="gunluk_soru",description="Topluluk için günlük sohbet soruları")
+    @group.command(name="ekle",description="Yeni bir günlük sohbet sorusu öner (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def prompt_add(interaction:discord.Interaction,soru:str):
+        question=soru.strip()
+        if not question or len(question)>300: return await interaction.response.send_message("Soru 1-300 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE daily_prompts SET active=FALSE WHERE guild_id=%s",(interaction.guild_id,))
+            cur.execute("INSERT INTO daily_prompts(guild_id,question) VALUES(%s,%s) RETURNING id",(interaction.guild_id,question))
+            pid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Günlük soru ayarlandı. No: {pid}")
+    @group.command(name="goster",description="Sunucunun aktif günlük sorusunu göster.")
+    async def prompt_show(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,question,created_at FROM daily_prompts WHERE guild_id=%s AND active=TRUE ORDER BY created_at DESC LIMIT 1",(interaction.guild_id,))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Henüz günlük soru belirlenmemiş.",ephemeral=True)
+        embed=discord.Embed(title="Günün sorusu",description=row[1],color=discord.Color.blurple())
+        embed.set_footer(text=f"Soru no: {row[0]} · {row[2]:%d.%m.%Y}")
+        await interaction.response.send_message(embed=embed)
+    @group.command(name="yanitla",description="Günün sorusuna kendi yanıtını kaydet.")
+    async def prompt_answer(interaction:discord.Interaction,yanit:str):
+        answer=yanit.strip()
+        if not answer or len(answer)>700: return await interaction.response.send_message("Yanıt 1-700 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id FROM daily_prompts WHERE guild_id=%s AND active=TRUE ORDER BY created_at DESC LIMIT 1",(interaction.guild_id,))
+            prompt=cur.fetchone()
+            if not prompt: return await interaction.response.send_message("Aktif günlük soru yok.",ephemeral=True)
+            cur.execute("INSERT INTO daily_prompt_answers(prompt_id,guild_id,user_id,answer) VALUES(%s,%s,%s,%s) ON CONFLICT(prompt_id,user_id,answer_day) DO UPDATE SET answer=EXCLUDED.answer,created_at=NOW()",(prompt[0],interaction.guild_id,interaction.user.id,answer))
+        await interaction.response.send_message("Yanıtın kaydedildi.",ephemeral=True)
+    @group.command(name="yanitim",description="Günün sorusuna verdiğin yanıtı özel olarak gör.")
+    async def prompt_my_answer(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT p.question,a.answer,a.created_at FROM daily_prompt_answers a JOIN daily_prompts p ON p.id=a.prompt_id WHERE a.guild_id=%s AND a.user_id=%s AND a.answer_day=CURRENT_DATE ORDER BY a.created_at DESC LIMIT 1",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Bugün henüz yanıt vermedin.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.blurple())
+        embed.set_footer(text=row[2].strftime("%d.%m.%Y %H:%M"))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="katilim",description="Günün sorusuna kaç kişinin yanıt verdiğini göster.")
+    async def prompt_participation(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT p.id,p.question,COUNT(a.id) FROM daily_prompts p LEFT JOIN daily_prompt_answers a ON a.prompt_id=p.id AND a.answer_day=CURRENT_DATE WHERE p.guild_id=%s AND p.active=TRUE GROUP BY p.id LIMIT 1",(interaction.guild_id,))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Aktif günlük soru yok.",ephemeral=True)
+        await interaction.response.send_message(f"**{row[1]}**\nBugünkü yanıt sayısı: {row[2]}")
+    tree.add_command(group)
+    return True
+
+
+register_appreciation_wall(tree,db_cursor)
+register_feedback_inbox(tree,db_cursor)
+register_daily_prompt(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
