@@ -14302,6 +14302,158 @@ register_server_glossary(tree,db_cursor)
 register_community_calendar_notes(tree,db_cursor)
 
 
+
+# ===== INLINE: game_nights.py =====
+"""Sunucu oyun geceleri için katılım ve sonuç kayıtları."""
+def register_game_nights(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_game_nights(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,host_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,game VARCHAR(100) NOT NULL,starts_at TIMESTAMPTZ NOT NULL,
+                capacity SMALLINT NOT NULL DEFAULT 10,status VARCHAR(12) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS community_game_night_members(
+                event_id BIGINT NOT NULL REFERENCES community_game_nights(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(event_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS community_game_night_results(
+                id BIGSERIAL PRIMARY KEY,event_id BIGINT NOT NULL REFERENCES community_game_nights(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,placement SMALLINT NOT NULL CHECK(placement BETWEEN 1 AND 100),
+                note VARCHAR(200) NOT NULL DEFAULT '',UNIQUE(event_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS community_game_nights_feed ON community_game_nights(guild_id,status,starts_at);
+        """)
+    group=app_commands.Group(name="oyun_gecesi",description="Sunucu için oyun gecesi planla ve katılımcı topla")
+    @group.command(name="olustur",description="Yeni bir oyun gecesi planla.")
+    async def night_create(interaction:discord.Interaction,baslik:str,oyun:str,tarih_saat:str,kapasite:app_commands.Range[int,2,100]=10):
+        title=" ".join(baslik.split()).strip(); game=" ".join(oyun.split()).strip()
+        if not title or len(title)>120 or not game or len(game)>100: return await interaction.response.send_message("Başlık veya oyun adı geçersiz.",ephemeral=True)
+        try:
+            from datetime import datetime,timezone
+            moment=datetime.fromisoformat(tarih_saat.replace("Z","+00:00"))
+            if moment.tzinfo is None: moment=moment.replace(tzinfo=timezone.utc)
+            moment=moment.astimezone(timezone.utc)
+        except ValueError: return await interaction.response.send_message("Tarih ISO biçiminde olmalı.",ephemeral=True)
+        from datetime import datetime,timezone
+        if moment<=datetime.now(timezone.utc): return await interaction.response.send_message("Gelecekte bir tarih seç.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_game_nights WHERE guild_id=%s AND host_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık oyun gecesi oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_game_nights(guild_id,host_id,title,game,starts_at,capacity) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,game,moment,kapasite))
+            eid=cur.fetchone()[0]
+            cur.execute("INSERT INTO community_game_night_members(event_id,user_id) VALUES(%s,%s)",(eid,interaction.user.id))
+        await interaction.response.send_message(f"Oyun gecesi oluşturuldu. No: {eid}")
+    @group.command(name="liste",description="Yaklaşan açık oyun gecelerini listele.")
+    async def night_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT e.id,e.title,e.game,e.starts_at,e.capacity,e.host_id,COUNT(m.user_id) FROM community_game_nights e LEFT JOIN community_game_night_members m ON m.event_id=e.id WHERE e.guild_id=%s AND e.status='open' GROUP BY e.id ORDER BY e.starts_at LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık oyun gecesi yok.",ephemeral=True)
+        await interaction.response.send_message("Oyun geceleri (UTC)\n"+"\n".join(f"#{i} **{t}** · {g} · {d:%d.%m %H:%M} · {n}/{cap} · <@{h}>" for i,t,g,d,cap,h,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Kontenjanı olan bir oyun gecesine katıl.")
+    async def night_join(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT capacity,status,starts_at FROM community_game_nights WHERE id=%s AND guild_id=%s FOR UPDATE",(etkinlik_id,interaction.guild_id))
+            event=cur.fetchone()
+            if not event or event[1]!="open": return await interaction.response.send_message("Açık oyun gecesi bulunamadı.",ephemeral=True)
+            from datetime import datetime,timezone
+            if event[2]<=datetime.now(timezone.utc): return await interaction.response.send_message("Bu oyun gecesinin zamanı geçmiş.",ephemeral=True)
+            cur.execute("SELECT COUNT(*) FROM community_game_night_members WHERE event_id=%s",(etkinlik_id,))
+            if cur.fetchone()[0]>=event[0]: return await interaction.response.send_message("Kontenjan dolu.",ephemeral=True)
+            cur.execute("INSERT INTO community_game_night_members(event_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(etkinlik_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Oyun gecesine katıldın." if changed else "Zaten katılımcısın.",ephemeral=True)
+    @group.command(name="katilimcilar",description="Oyun gecesinin katılımcılarını göster.")
+    async def night_members(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title FROM community_game_nights WHERE id=%s AND guild_id=%s",(etkinlik_id,interaction.guild_id))
+            event=cur.fetchone()
+            if not event: return await interaction.response.send_message("Etkinlik bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id FROM community_game_night_members WHERE event_id=%s ORDER BY joined_at",(etkinlik_id,))
+            rows=cur.fetchall()
+        await interaction.response.send_message(f"**{event[0]}** katılımcıları\n"+"\n".join(f"• <@{r[0]}>" for r in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sonuc",description="Oyun gecesi için bir katılımcının sıralamasını kaydet.")
+    async def night_result(interaction:discord.Interaction,etkinlik_id:int,uye:discord.Member,sira:app_commands.Range[int,1,100],not_:str=""):
+        if len(not_)>200: return await interaction.response.send_message("Not en fazla 200 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT host_id FROM community_game_nights WHERE id=%s AND guild_id=%s",(etkinlik_id,interaction.guild_id))
+            event=cur.fetchone()
+            if not event or event[0]!=interaction.user.id: return await interaction.response.send_message("Yalnızca etkinlik sahibi sonuç kaydedebilir.",ephemeral=True)
+            cur.execute("SELECT 1 FROM community_game_night_members WHERE event_id=%s AND user_id=%s",(etkinlik_id,uye.id))
+            if not cur.fetchone(): return await interaction.response.send_message("Üye etkinliğe katılmamış.",ephemeral=True)
+            cur.execute("INSERT INTO community_game_night_results(event_id,user_id,placement,note) VALUES(%s,%s,%s,%s) ON CONFLICT(event_id,user_id) DO UPDATE SET placement=EXCLUDED.placement,note=EXCLUDED.note",(etkinlik_id,uye.id,sira,(not_ or "")[:200]))
+        await interaction.response.send_message("Sonuç kaydedildi.",ephemeral=True)
+    @group.command(name="kapat",description="Kendi oyun geceni kapat.")
+    async def night_close(interaction:discord.Interaction,etkinlik_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_game_nights SET status='closed' WHERE id=%s AND guild_id=%s AND host_id=%s AND status='open'",(etkinlik_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Oyun gecesi kapatıldı." if changed else "Açık etkinliğin bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: community_glossary_suggestions.py =====
+"""Üyelerin sözlük için terim önermesi ve yönetici onayı."""
+def register_community_glossary_suggestions(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS glossary_suggestions(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                term VARCHAR(100) NOT NULL,definition VARCHAR(700) NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'beklemede',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(status IN ('beklemede','onaylandi','reddedildi'))
+            );
+            CREATE INDEX IF NOT EXISTS glossary_suggestions_queue ON glossary_suggestions(guild_id,status,created_at);
+        """)
+    group=app_commands.Group(name="sozluk_oneri",description="Sunucu sözlüğüne yeni terimler öner")
+    @group.command(name="gonder",description="Sözlüğe eklenmesini istediğin terimi öner.")
+    async def glossary_suggest(interaction:discord.Interaction,terim:str,anlam:str):
+        term=" ".join(terim.split()).strip(); definition=anlam.strip()
+        if not term or len(term)>100 or not definition or len(definition)>700: return await interaction.response.send_message("Terim 1-100, anlam 1-700 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM glossary_suggestions WHERE guild_id=%s AND user_id=%s AND created_at>NOW()-INTERVAL '1 day'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=5: return await interaction.response.send_message("Günde en fazla 5 terim önerebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO glossary_suggestions(guild_id,user_id,term,definition) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,term,definition))
+            sid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Terim önerin gönderildi. No: {sid}",ephemeral=True)
+    @group.command(name="durum",description="Kendi terim önerinin durumunu kontrol et.")
+    async def glossary_suggest_status(interaction:discord.Interaction,oner_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT term,definition,status,created_at FROM glossary_suggestions WHERE id=%s AND guild_id=%s AND user_id=%s",(oner_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Öneri bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.blurple())
+        embed.add_field(name="Durum",value=row[2]); embed.set_footer(text=row[3].strftime("%d.%m.%Y"))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="bekleyen",description="Bekleyen terim önerilerini göster (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def glossary_suggest_pending(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,term,user_id FROM glossary_suggestions WHERE guild_id=%s AND status='beklemede' ORDER BY created_at LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bekleyen terim önerisi yok.",ephemeral=True)
+        await interaction.response.send_message("Bekleyen terim önerileri\n"+"\n".join(f"#{i} **{t}** · <@{u}>" for i,t,u in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="karar",description="Terim önerisini onayla veya reddet (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def glossary_suggest_decide(interaction:discord.Interaction,oner_id:int,karar:str):
+        if karar not in {"onaylandi","reddedildi"}: return await interaction.response.send_message("Karar onaylandi veya reddedildi olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE glossary_suggestions SET status=%s WHERE id=%s AND guild_id=%s AND status='beklemede' RETURNING term,definition",(karar,oner_id,interaction.guild_id))
+            row=cur.fetchone()
+            if row and karar=="onaylandi":
+                cur.execute("INSERT INTO server_glossary(guild_id,creator_id,term,definition,category) VALUES(%s,%s,%s,%s,'genel') ON CONFLICT(guild_id,term) DO UPDATE SET definition=EXCLUDED.definition,updated_at=NOW()",(interaction.guild_id,interaction.user.id,row[0],row[1]))
+        await interaction.response.send_message("Öneri işlendi." if row else "Bekleyen öneri bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_game_nights(tree,db_cursor)
+register_community_glossary_suggestions(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
