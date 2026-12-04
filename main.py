@@ -14648,6 +14648,128 @@ def register_trivia_league(tree,db_cursor):
 register_trivia_league(tree,db_cursor)
 
 
+
+# ===== INLINE: collaboration_board.py =====
+"""Üyelerin ortak çalışma ve proje arkadaşı arama panosu."""
+def register_collaboration_board(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS collaboration_posts(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,description VARCHAR(800) NOT NULL,
+                topic VARCHAR(60) NOT NULL DEFAULT 'genel',status VARCHAR(12) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS collaboration_applications(
+                post_id BIGINT NOT NULL REFERENCES collaboration_posts(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,message VARCHAR(300) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(post_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS collaboration_posts_feed ON collaboration_posts(guild_id,status,topic,created_at DESC);
+        """)
+    group=app_commands.Group(name="isbirligi",description="Ortak proje veya çalışma arkadaşı bul")
+    @group.command(name="ilan",description="Birlikte çalışmak için ilan oluştur.")
+    async def collab_create(interaction:discord.Interaction,baslik:str,aciklama:str,konu:str="genel"):
+        title=" ".join(baslik.split()).strip(); body=aciklama.strip()
+        if not title or len(title)>120 or not body or len(body)>800 or len(konu)>60: return await interaction.response.send_message("Başlık, açıklama veya konu uzunluğu geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM collaboration_posts WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=5: return await interaction.response.send_message("En fazla 5 açık iş birliği ilanı oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO collaboration_posts(guild_id,owner_id,title,description,topic) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,body,(konu or "genel")[:60]))
+            pid=cur.fetchone()[0]
+        await interaction.response.send_message(f"İş birliği ilanı oluşturuldu. No: {pid}")
+    @group.command(name="liste",description="Açık iş birliği ilanlarını listele.")
+    async def collab_list(interaction:discord.Interaction,konu:str=""):
+        with db_cursor() as (_,cur):
+            if konu.strip(): cur.execute("SELECT p.id,p.title,p.topic,p.owner_id,COUNT(a.user_id) FROM collaboration_posts p LEFT JOIN collaboration_applications a ON a.post_id=p.id WHERE p.guild_id=%s AND p.status='open' AND LOWER(p.topic) LIKE LOWER(%s) GROUP BY p.id ORDER BY p.created_at DESC LIMIT 20",(interaction.guild_id,f"%{konu.strip()[:60]}%"))
+            else: cur.execute("SELECT p.id,p.title,p.topic,p.owner_id,COUNT(a.user_id) FROM collaboration_posts p LEFT JOIN collaboration_applications a ON a.post_id=p.id WHERE p.guild_id=%s AND p.status='open' GROUP BY p.id ORDER BY p.created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık iş birliği ilanı yok.",ephemeral=True)
+        await interaction.response.send_message("İş birliği ilanları\n"+"\n".join(f"#{i} **{t}** · {topic} · {n} başvuru · <@{u}>" for i,t,topic,u,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="basvur",description="Bir ilana başvur.")
+    async def collab_apply(interaction:discord.Interaction,ilan_id:int,mesaj:str=""):
+        if len(mesaj)>300: return await interaction.response.send_message("Mesaj en fazla 300 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status,owner_id FROM collaboration_posts WHERE id=%s AND guild_id=%s",(ilan_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık ilan bulunamadı.",ephemeral=True)
+            if row[1]==interaction.user.id: return await interaction.response.send_message("Kendi ilanına başvuramazsın.",ephemeral=True)
+            cur.execute("INSERT INTO collaboration_applications(post_id,user_id,message) VALUES(%s,%s,%s) ON CONFLICT(post_id,user_id) DO UPDATE SET message=EXCLUDED.message,created_at=NOW()",(ilan_id,interaction.user.id,(mesaj or "")[:300]))
+        await interaction.response.send_message("Başvurun kaydedildi.",ephemeral=True)
+    @group.command(name="basvurular",description="Kendi ilanına gelen başvuruları göster.")
+    async def collab_applications(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title FROM collaboration_posts WHERE id=%s AND guild_id=%s AND owner_id=%s",(ilan_id,interaction.guild_id,interaction.user.id))
+            post=cur.fetchone()
+            if not post: return await interaction.response.send_message("Yalnızca kendi ilanının başvurularını görebilirsin.",ephemeral=True)
+            cur.execute("SELECT user_id,message,created_at FROM collaboration_applications WHERE post_id=%s ORDER BY created_at DESC LIMIT 20",(ilan_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz başvuru yok.",ephemeral=True)
+        await interaction.response.send_message(f"**{post[0]}** başvuruları\n"+"\n".join(f"<@{u}> · {m or 'Mesaj yok'} · {d:%d.%m.%Y}" for u,m,d in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi iş birliği ilanını kapat.")
+    async def collab_close(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE collaboration_posts SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(ilan_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("İlan kapatıldı." if changed else "Açık ilan bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: server_changelog.py =====
+"""Yönetici kontrollü sunucu değişiklik günlüğü."""
+def register_server_changelog(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS server_changelog(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,author_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,body VARCHAR(1000) NOT NULL,
+                category VARCHAR(32) NOT NULL DEFAULT 'genel',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS server_changelog_feed ON server_changelog(guild_id,created_at DESC);
+        """)
+    group=app_commands.Group(name="degisiklikler",description="Sunucudaki yenilik ve değişiklik günlüğü")
+    @group.command(name="ekle",description="Değişiklik günlüğüne kayıt ekle (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def changelog_add(interaction:discord.Interaction,baslik:str,aciklama:str,kategori:str="genel"):
+        title=" ".join(baslik.split()).strip(); body=aciklama.strip()
+        if not title or len(title)>120 or not body or len(body)>1000 or len(kategori)>32: return await interaction.response.send_message("Başlık 1-120, açıklama 1-1000 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO server_changelog(guild_id,author_id,title,body,category) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,body,(kategori or "genel")[:32]))
+            cid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Değişiklik günlüğüne eklendi. No: {cid}")
+    @group.command(name="liste",description="Son sunucu değişikliklerini göster.")
+    async def changelog_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,category,author_id,created_at FROM server_changelog WHERE guild_id=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz değişiklik kaydı yok.",ephemeral=True)
+        await interaction.response.send_message("Sunucu değişiklikleri\n"+"\n".join(f"#{i} **{t}** · {c} · <@{u}> · {d:%d.%m.%Y}" for i,t,c,u,d in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="detay",description="Bir değişiklik kaydının açıklamasını göster.")
+    async def changelog_detail(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,body,category,author_id,created_at FROM server_changelog WHERE id=%s AND guild_id=%s",(kayit_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Kayıt bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.blurple())
+        embed.add_field(name="Kategori",value=row[2]); embed.add_field(name="Ekleyen",value=f"<@{row[3]}>")
+        embed.set_footer(text=row[4].strftime("%d.%m.%Y %H:%M"))
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sil",description="Değişiklik kaydını sil (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def changelog_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM server_changelog WHERE id=%s AND guild_id=%s",(kayit_id,interaction.guild_id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kayıt silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_collaboration_board(tree,db_cursor)
+register_server_changelog(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
