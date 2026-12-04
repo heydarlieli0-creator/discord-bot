@@ -4313,7 +4313,7 @@ def register_community_reputation(tree,client,db_cursor):
         if not rows: return await interaction.response.send_message("Henüz teşekkür almadın.",ephemeral=True)
         lines=[f"• <@{uid}> — {msg} ({when:%d.%m})" for uid,msg,when in rows]
         await interaction.response.send_message("💬 **Teşekkür geçmişin**\n"+"\n".join(lines),ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[0].add_command(group)
     return True
 
 
@@ -4384,7 +4384,7 @@ def register_creator_market(tree,client,db_cursor):
             cur.execute("UPDATE cm_orders SET status=%s WHERE id=%s AND seller_id=%s AND status='requested' RETURNING id",(durum,teklif_id,interaction.user.id))
             row=cur.fetchone()
         await interaction.response.send_message("Teklif durumu güncellendi." if row else "Teklif bulunamadı veya sana ait değil.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[1].add_command(group)
     return True
 
 
@@ -4442,7 +4442,7 @@ def register_custom_roles(tree,client,db_cursor):
             cur.execute("UPDATE cr_catalog SET enabled=FALSE WHERE guild_id=%s AND role_id=%s RETURNING role_id",(interaction.guild_id,rol.id))
             row=cur.fetchone()
         await interaction.response.send_message("Rol katalogdan çıkarıldı." if row else "Katalog kaydı yok.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[2].add_command(group)
     return True
 
 
@@ -8199,7 +8199,7 @@ def register_game_center(tree,client,db_cursor):
         embed.set_thumbnail(url=target.display_avatar.url)
         await interaction.response.send_message(embed=embed)
 
-    tree.add_command(group)
+    expanded_category_roots[3].add_command(group)
     return True
 
 
@@ -8932,7 +8932,7 @@ def register_member_collection(tree,client,db_cursor):
             rows=cur.fetchall()
         if not rows: return await interaction.response.send_message("Kısayolun yok.",ephemeral=True)
         await interaction.response.send_message("Kısayolların\n"+"\n".join(f"• {k} · {d:%d.%m.%Y}" for k,d in rows),ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[4].add_command(group)
     return True
 
 
@@ -9363,7 +9363,7 @@ def register_member_tools(tree, client, db_cursor):
             fid=cur.fetchone()[0]
         await interaction.response.send_message(f"Teşekkürler! Geri bildirimin #{fid} numarasıyla kaydedildi.",ephemeral=True)
 
-    tree.add_command(group)
+    expanded_category_roots[5].add_command(group)
     return True
 
 
@@ -13472,7 +13472,7 @@ def register_book_club(tree,db_cursor):
             cur.execute("UPDATE community_book_clubs SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(kulup_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Kitap kulübü kapatıldı." if changed else "Açık kulübün bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[6].add_command(group)
     return True
 
 
@@ -13526,7 +13526,7 @@ def register_community_showcase(tree,db_cursor):
             cur.execute("DELETE FROM community_showcase WHERE id=%s AND guild_id=%s AND user_id=%s",(paylasim_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Paylaşım kaldırıldı." if changed else "Paylaşım bulunamadı veya sana ait değil.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[7].add_command(group)
     return True
 
 
@@ -13604,7 +13604,7 @@ def register_club_directory(tree,db_cursor):
             cur.execute("UPDATE interest_clubs SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(kulup_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Kulüp kapatıldı." if changed else "Açık kulübün bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[8].add_command(group)
     return True
 
 
@@ -13687,7 +13687,7 @@ def register_film_club(tree,db_cursor):
             cur.execute("UPDATE community_screening_clubs SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(kulup_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Film kulübü kapatıldı." if changed else "Açık kulübün bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[9].add_command(group)
     return True
 
 
@@ -13753,7 +13753,7 @@ def register_volunteer_board(tree,db_cursor):
             cur.execute("UPDATE volunteer_posts SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(ilan_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("İlan kapatıldı." if changed else "Açık ilan bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[0].add_command(group)
     return True
 
 
@@ -13832,7 +13832,7 @@ def register_reading_challenge(tree,db_cursor):
             cur.execute("UPDATE reading_challenges SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(hedef_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Okuma hedefi kapatıldı." if changed else "Açık hedefin bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[1].add_command(group)
     return True
 
 
@@ -13900,7 +13900,7 @@ def register_recommendation_board(tree,db_cursor):
             cur.execute("DELETE FROM community_recommendations WHERE id=%s AND guild_id=%s AND user_id=%s",(oneri_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Öneri silindi." if changed else "Öneri bulunamadı veya sana ait değil.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[2].add_command(group)
     return True
 
 
@@ -13954,7 +13954,7 @@ def register_community_gallery(tree,db_cursor):
             cur.execute("DELETE FROM community_gallery_items WHERE id=%s AND guild_id=%s AND user_id=%s",(oge_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Galeri öğesi kaldırıldı." if changed else "Öğe bulunamadı veya sana ait değil.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[3].add_command(group)
     return True
 
 
@@ -14017,7 +14017,7 @@ def register_language_exchange(tree,db_cursor):
             cur.execute("DELETE FROM language_exchange_profiles WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Profil kaldırıldı." if changed else "Profil bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[4].add_command(group)
     return True
 
 
@@ -14080,7 +14080,7 @@ def register_writing_prompts(tree,db_cursor):
             cur.execute("UPDATE writing_prompts SET active=FALSE WHERE id=%s AND guild_id=%s AND creator_id=%s AND active=TRUE",(istem_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Yazı istemi kapatıldı." if changed else "Aktif istem bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[5].add_command(group)
     return True
 
 
@@ -14128,7 +14128,7 @@ def register_community_badges(tree,db_cursor):
             cur.execute("DELETE FROM community_badge_nominations WHERE id=%s AND guild_id=%s AND sender_id=%s",(oner_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Öneri silindi." if changed else "Öneri bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[6].add_command(group)
     return True
 
 
@@ -14202,7 +14202,7 @@ def register_community_debates(tree,db_cursor):
             cur.execute("UPDATE community_debates SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(tartisma_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Tartışma kapatıldı." if changed else "Açık tartışman bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[7].add_command(group)
     return True
 
 
@@ -14253,7 +14253,7 @@ def register_server_glossary(tree,db_cursor):
             cur.execute("DELETE FROM server_glossary WHERE id=%s AND guild_id=%s",(terim_id,interaction.guild_id))
             changed=cur.rowcount
         await interaction.response.send_message("Terim silindi." if changed else "Terim bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[8].add_command(group)
     return True
 
 
@@ -14308,7 +14308,7 @@ def register_community_calendar_notes(tree,db_cursor):
             cur.execute("DELETE FROM community_calendar_notes WHERE id=%s AND guild_id=%s AND user_id=%s",(not_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Etkinlik notu silindi." if changed else "Not bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[9].add_command(group)
     return True
 
 
@@ -14406,7 +14406,7 @@ def register_game_nights(tree,db_cursor):
             cur.execute("UPDATE community_game_nights SET status='closed' WHERE id=%s AND guild_id=%s AND host_id=%s AND status='open'",(etkinlik_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Oyun gecesi kapatıldı." if changed else "Açık etkinliğin bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[0].add_command(group)
     return True
 
 
@@ -14461,7 +14461,7 @@ def register_community_glossary_suggestions(tree,db_cursor):
             if row and karar=="onaylandi":
                 cur.execute("INSERT INTO server_glossary(guild_id,creator_id,term,definition,category) VALUES(%s,%s,%s,%s,'genel') ON CONFLICT(guild_id,term) DO UPDATE SET definition=EXCLUDED.definition,updated_at=NOW()",(interaction.guild_id,interaction.user.id,row[0],row[1]))
         await interaction.response.send_message("Öneri işlendi." if row else "Bekleyen öneri bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[1].add_command(group)
     return True
 
 
@@ -14561,7 +14561,7 @@ def register_community_awards(tree,db_cursor):
             cur.execute("UPDATE community_award_rounds SET status='closed' WHERE id=%s AND guild_id=%s AND status='open'",(donem_id,interaction.guild_id))
             changed=cur.rowcount
         await interaction.response.send_message("Ödül dönemi kapatıldı." if changed else "Açık ödül dönemi bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[2].add_command(group)
     return True
 
 
@@ -14656,7 +14656,7 @@ def register_trivia_league(tree,db_cursor):
             cur.execute("UPDATE trivia_rounds SET status='closed' WHERE id=%s AND guild_id=%s AND host_id=%s AND status='open'",(yarisma_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Yarışma kapatıldı." if changed else "Açık yarışman bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[3].add_command(group)
     return True
 
 
@@ -14727,7 +14727,7 @@ def register_collaboration_board(tree,db_cursor):
             cur.execute("UPDATE collaboration_posts SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(ilan_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("İlan kapatıldı." if changed else "Açık ilan bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[4].add_command(group)
     return True
 
 
@@ -14777,7 +14777,7 @@ def register_server_changelog(tree,db_cursor):
             cur.execute("DELETE FROM server_changelog WHERE id=%s AND guild_id=%s",(kayit_id,interaction.guild_id))
             changed=cur.rowcount
         await interaction.response.send_message("Kayıt silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[5].add_command(group)
     return True
 
 
@@ -14830,7 +14830,7 @@ def register_community_event_reviews(tree,db_cursor):
             cur.execute("DELETE FROM community_event_reviews WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
             changed=cur.rowcount
         await interaction.response.send_message("Değerlendirme silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[6].add_command(group)
     return True
 
 
@@ -14878,7 +14878,7 @@ def register_daily_quote(tree,db_cursor):
             rows=cur.fetchall()
         if not rows: return await interaction.response.send_message("Söz arşivi boş.",ephemeral=True)
         await interaction.response.send_message("Günlük söz arşivi\n"+"\n".join(f"#{i} “{q[:180]}”"+(f" — {a}" if a else "")+f" · {d:%d.%m.%Y}" for i,q,a,d in rows),ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[7].add_command(group)
     return True
 
 
@@ -14906,7 +14906,7 @@ def register_server_quick_tools(tree,db_cursor):
         embed.add_field(name="Toplam rol",value=str(len(roles)))
         embed.add_field(name="En yüksek rol",value=interaction.guild.roles[-1].name if roles else "Yok")
         await interaction.response.send_message(embed=embed,ephemeral=True)
-    tree.add_command(group)
+    expanded_category_roots[8].add_command(group)
     return True
 
 
