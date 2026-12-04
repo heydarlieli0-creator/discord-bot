@@ -1,0 +1,110 @@
+name: Full bot static audit
+
+on:
+  push:
+    branches: ["audit/full-bot-check"]
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Compile the complete bot
+        run: python -m py_compile main.py
+      - name: Verify runtime imports
+        run: |
+          python - <<'PY'
+          import discord, flask, psycopg2
+          from groq import Groq
+          from PIL import Image
+          print("discord.py", discord.__version__)
+          print("Flask", flask.__version__ if hasattr(flask, "__version__") else "installed")
+          print("psycopg2", psycopg2.__version__)
+          print("Groq and Pillow imports OK")
+          PY
+      - name: Audit slash-command names
+        run: |
+          python - <<'PY'
+          import ast
+          from collections import defaultdict
+
+          source = open("main.py", encoding="utf-8").read()
+          tree = ast.parse(source, filename="main.py")
+          root_names = []
+          group_names = []
+          subcommands = defaultdict(list)
+
+          def literal_name(call):
+              for kw in call.keywords:
+                  if kw.arg == "name" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                      return kw.value.value
+              return None
+
+          for node in ast.walk(tree):
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                  for dec in node.decorator_list:
+                      if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute):
+                          if isinstance(dec.func.value, ast.Name) and dec.func.value.id == "tree" and dec.func.attr == "command":
+                              name = literal_name(dec)
+                              if name: root_names.append((name, node.lineno))
+              if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                  value = node.value
+                  targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                  if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "Group":
+                      name = literal_name(value)
+                      if name: group_names.append((name, node.lineno))
+
+          def inspect_register(fn):
+              aliases = {}
+              for stmt in fn.body:
+                  if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+                      value = stmt.value
+                      targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                      group_name = None
+                      if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "Group":
+                          group_name = literal_name(value)
+                      elif isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "get_command" and value.args and isinstance(value.args[0], ast.Constant):
+                          group_name = value.args[0].value
+                      if group_name:
+                          for target in targets:
+                              if isinstance(target, ast.Name): aliases[target.id] = group_name
+                  elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                      for dec in stmt.decorator_list:
+                          if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.func.attr == "command" and isinstance(dec.func.value, ast.Name):
+                              alias = dec.func.value.id
+                              name = literal_name(dec)
+                              if name and alias in aliases:
+                                  subcommands[aliases[alias]].append((name, stmt.lineno))
+              for child in fn.body:
+                  if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("register_"):
+                      inspect_register(child)
+
+          for node in tree.body:
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("register_"):
+                  inspect_register(node)
+
+          def duplicates(items):
+              grouped = defaultdict(list)
+              for name, line in items: grouped[name].append(line)
+              return {name: lines for name, lines in grouped.items() if len(lines) > 1}
+
+          root_dups = duplicates(root_names)
+          group_dups = duplicates(group_names)
+          sub_dups = {group: duplicates(items) for group, items in subcommands.items()}
+          sub_dups = {group: names for group, names in sub_dups.items() if names}
+          print(f"Root commands: {len(root_names)}; groups: {len(group_names)}; subcommands: {sum(map(len, subcommands.values()))}")
+          if root_dups or group_dups or sub_dups:
+              print("Duplicate root commands:", root_dups)
+              print("Duplicate groups:", group_dups)
+              print("Duplicate subcommands:", sub_dups)
+              raise SystemExit("Slash-command collisions found")
+          print("No duplicate slash-command registrations found.")
+          PY
