@@ -10713,6 +10713,98 @@ register_question_board(tree,db_cursor)
 register_team_finder(tree,db_cursor)
 
 
+
+# ===== INLINE: focus_sessions.py =====
+"""Ders ve çalışma oturumları için kişisel odak takip sistemi."""
+from datetime import datetime, timezone
+
+def register_focus_sessions(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS focus_active(
+                guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,started_at TIMESTAMPTZ NOT NULL,
+                target_minutes SMALLINT NOT NULL DEFAULT 25,topic VARCHAR(100) NOT NULL DEFAULT '',
+                PRIMARY KEY(guild_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS focus_history(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                started_at TIMESTAMPTZ NOT NULL,ended_at TIMESTAMPTZ NOT NULL,
+                duration_seconds INTEGER NOT NULL,topic VARCHAR(100) NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS focus_history_user ON focus_history(guild_id,user_id,ended_at DESC);
+        """)
+    group=app_commands.Group(name="odak",description="Ders ve çalışma sürelerini takip et")
+    @group.command(name="baslat",description="Yeni bir odak oturumu başlat.")
+    async def focus_start(interaction:discord.Interaction,dakika:app_commands.Range[int,5,180]=25,konu:str=""):
+        now=datetime.now(timezone.utc); topic=" ".join(konu.split()).strip()[:100]
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT started_at FROM focus_active WHERE guild_id=%s AND user_id=%s FOR UPDATE",(interaction.guild_id,interaction.user.id))
+            active=cur.fetchone()
+            if active:
+                elapsed=max(0,int((now-active[0]).total_seconds()//60))
+                return await interaction.response.send_message(f"Zaten açık bir oturumun var. Şu ana kadar {elapsed} dakika geçti.",ephemeral=True)
+            cur.execute("INSERT INTO focus_active(guild_id,user_id,started_at,target_minutes,topic) VALUES(%s,%s,%s,%s,%s)",(interaction.guild_id,interaction.user.id,now,dakika,topic))
+        await interaction.response.send_message(f"Odak oturumu başladı: {dakika} dakika hedef. Konu: {topic or 'Belirtilmedi'}",ephemeral=True)
+    @group.command(name="bitir",description="Açık odak oturumunu tamamla ve kaydet.")
+    async def focus_finish(interaction:discord.Interaction):
+        now=datetime.now(timezone.utc)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT started_at,topic,target_minutes FROM focus_active WHERE guild_id=%s AND user_id=%s FOR UPDATE",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Açık odak oturumun yok.",ephemeral=True)
+            seconds=max(0,int((now-row[0]).total_seconds()))
+            cur.execute("DELETE FROM focus_active WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            cur.execute("INSERT INTO focus_history(guild_id,user_id,started_at,ended_at,duration_seconds,topic) VALUES(%s,%s,%s,%s,%s,%s)",(interaction.guild_id,interaction.user.id,row[0],now,seconds,row[1]))
+        minutes=seconds//60; target_met=seconds>=row[2]*60
+        await interaction.response.send_message(f"Oturum kaydedildi: {minutes} dakika. "+("Hedefini tamamladın!" if target_met else f"Hedefin {row[2]} dakikaydı."),ephemeral=True)
+    @group.command(name="durum",description="Devam eden odak oturumunun durumunu göster.")
+    async def focus_status(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT started_at,target_minutes,topic FROM focus_active WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Şu anda açık bir odak oturumun yok.",ephemeral=True)
+        elapsed=max(0,int((datetime.now(timezone.utc)-row[0]).total_seconds()//60))
+        await interaction.response.send_message(f"Odak süren: {elapsed} dakika. Hedef: {row[1]} dakika. Konu: {row[2] or 'Belirtilmedi'}",ephemeral=True)
+    @group.command(name="istatistik",description="Toplam çalışma süreni ve oturum sayını göster.")
+    async def focus_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COALESCE(SUM(duration_seconds),0),COALESCE(AVG(duration_seconds),0) FROM focus_history WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            count,total,average=cur.fetchone()
+            cur.execute("SELECT topic,COUNT(*),SUM(duration_seconds) FROM focus_history WHERE guild_id=%s AND user_id=%s AND topic<>'' GROUP BY topic ORDER BY SUM(duration_seconds) DESC LIMIT 5",(interaction.guild_id,interaction.user.id))
+            topics=cur.fetchall()
+        embed=discord.Embed(title="Odak istatistiklerin",color=discord.Color.blurple())
+        embed.add_field(name="Oturum",value=str(count))
+        embed.add_field(name="Toplam süre",value=f"{int(total)//3600} saat {int(total)%3600//60} dakika")
+        embed.add_field(name="Ortalama oturum",value=f"{int(average)//60} dakika")
+        if topics:
+            embed.add_field(name="En çok çalıştığın konular",value="\n".join(f"{name}: {int(seconds)//60} dk ({n} oturum)" for name,n,seconds in topics)[:1024],inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="siralama",description="Sunucunun son 30 günlük odak süresi sıralamasını göster.")
+    async def focus_rank(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,SUM(duration_seconds) FROM focus_history WHERE guild_id=%s AND ended_at>NOW()-INTERVAL '30 days' GROUP BY user_id ORDER BY SUM(duration_seconds) DESC LIMIT 10",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Son 30 günde çalışma oturumu yok.",ephemeral=True)
+        lines=[]
+        for pos,(uid,seconds) in enumerate(rows,1):
+            member=interaction.guild.get_member(uid); mins=int(seconds)//60
+            lines.append(f"{pos}. {member.display_name if member else 'Üye'} — {mins//60}s {mins%60}dk")
+        await interaction.response.send_message("Son 30 gün odak sıralaması\n"+"\n".join(lines))
+    @group.command(name="gecmis",description="Son çalışma oturumlarını listele.")
+    async def focus_history(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT topic,duration_seconds,ended_at FROM focus_history WHERE guild_id=%s AND user_id=%s ORDER BY ended_at DESC LIMIT 10",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz çalışma oturumun yok.",ephemeral=True)
+        lines=[f"{ended.strftime('%d.%m %H:%M')} · {int(seconds)//60} dk · {topic or 'Konu belirtilmedi'}" for topic,seconds,ended in rows]
+        await interaction.response.send_message("Son odak oturumların\n"+"\n".join(lines),ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_focus_sessions(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
