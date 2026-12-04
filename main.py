@@ -14122,6 +14122,186 @@ register_writing_prompts(tree,db_cursor)
 register_community_badges(tree,db_cursor)
 
 
+
+# ===== INLINE: community_debates.py =====
+"""Toplulukta saygılı ve yapılandırılmış fikir tartışmaları."""
+def register_community_debates(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_debates(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                topic VARCHAR(180) NOT NULL,context VARCHAR(700) NOT NULL DEFAULT '',
+                status VARCHAR(12) NOT NULL DEFAULT 'open',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS community_debate_posts(
+                id BIGSERIAL PRIMARY KEY,debate_id BIGINT NOT NULL REFERENCES community_debates(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,position VARCHAR(12) NOT NULL,argument VARCHAR(1200) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(position IN ('katiliyorum','katilmiyorum','kararsiz'))
+            );
+            CREATE INDEX IF NOT EXISTS community_debates_feed ON community_debates(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="tartisma",description="Topluluk için konu başlat ve farklı görüşleri dinle")
+    @group.command(name="baslat",description="Yeni bir tartışma konusu aç.")
+    async def debate_create(interaction:discord.Interaction,konu:str,baglam:str=""):
+        topic=konu.strip()
+        if not topic or len(topic)>180 or len(baglam)>700: return await interaction.response.send_message("Konu 1-180, bağlam en fazla 700 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_debates WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık tartışma başlatabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_debates(guild_id,owner_id,topic,context) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,topic,(baglam or "")[:700]))
+            did=cur.fetchone()[0]
+        await interaction.response.send_message(f"Tartışma açıldı. No: {did}")
+    @group.command(name="liste",description="Açık tartışma konularını göster.")
+    async def debate_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT d.id,d.topic,d.owner_id,COUNT(p.id) FROM community_debates d LEFT JOIN community_debate_posts p ON p.debate_id=d.id WHERE d.guild_id=%s AND d.status='open' GROUP BY d.id ORDER BY d.created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık tartışma yok.",ephemeral=True)
+        await interaction.response.send_message("Açık tartışmalar\n"+"\n".join(f"#{i} **{t}** · {n} görüş · <@{u}>" for i,t,u,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Bir tartışmaya kendi görüşünü ekle.")
+    async def debate_post(interaction:discord.Interaction,tartisma_id:int,pozisyon:str,arguman:str):
+        body=arguman.strip()
+        if pozisyon not in {"katiliyorum","katilmiyorum","kararsiz"} or not body or len(body)>1200: return await interaction.response.send_message("Pozisyon veya görüş metni geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM community_debates WHERE id=%s AND guild_id=%s",(tartisma_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık tartışma bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO community_debate_posts(debate_id,user_id,position,argument) VALUES(%s,%s,%s,%s)",(tartisma_id,interaction.user.id,pozisyon,body))
+        await interaction.response.send_message("Görüşün tartışmaya eklendi.",ephemeral=True)
+    @group.command(name="goruntule",description="Tartışmanın bağlamını ve görüşlerini göster.")
+    async def debate_view(interaction:discord.Interaction,tartisma_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT topic,context,owner_id,status FROM community_debates WHERE id=%s AND guild_id=%s",(tartisma_id,interaction.guild_id))
+            debate=cur.fetchone()
+            if not debate: return await interaction.response.send_message("Tartışma bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,position,argument FROM community_debate_posts WHERE debate_id=%s ORDER BY created_at DESC LIMIT 12",(tartisma_id,))
+            rows=cur.fetchall()
+        embed=discord.Embed(title=debate[0],description=debate[1] or "Ek bağlam yok.",color=discord.Color.blurple())
+        embed.add_field(name="Durum",value=debate[3]); embed.add_field(name="Başlatan",value=f"<@{debate[2]}>")
+        if rows: embed.add_field(name="Görüşler",value="\n\n".join(f"<@{u}> · {p}\n{a[:300]}" for u,p,a in rows)[:1024],inline=False)
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi tartışmanı kapat.")
+    async def debate_close(interaction:discord.Interaction,tartisma_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_debates SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(tartisma_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Tartışma kapatıldı." if changed else "Açık tartışman bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: server_glossary.py =====
+"""Sunucuya özel terimler ve kısaltmalar sözlüğü."""
+def register_server_glossary(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS server_glossary(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,creator_id BIGINT NOT NULL,
+                term VARCHAR(100) NOT NULL,definition VARCHAR(700) NOT NULL,category VARCHAR(40) NOT NULL DEFAULT 'genel',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(guild_id,term)
+            );
+            CREATE INDEX IF NOT EXISTS server_glossary_search ON server_glossary(guild_id,category,term);
+        """)
+    group=app_commands.Group(name="sozluk",description="Sunucuya özel terim ve kısaltma sözlüğü")
+    @group.command(name="ekle",description="Sözlüğe terim ekle (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def glossary_add(interaction:discord.Interaction,terim:str,anlam:str,kategori:str="genel"):
+        term=" ".join(terim.split()).strip(); definition=anlam.strip()
+        if not term or len(term)>100 or not definition or len(definition)>700 or len(kategori)>40: return await interaction.response.send_message("Terim 1-100, anlam 1-700 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO server_glossary(guild_id,creator_id,term,definition,category) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,term) DO UPDATE SET definition=EXCLUDED.definition,category=EXCLUDED.category,updated_at=NOW() RETURNING id",(interaction.guild_id,interaction.user.id,term,definition,(kategori or "genel")[:40]))
+            tid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Sözlük kaydı eklendi. No: {tid}")
+    @group.command(name="ara",description="Sözlükte terim veya anlam ara.")
+    async def glossary_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,term,definition,category FROM server_glossary WHERE guild_id=%s AND (term ILIKE %s OR definition ILIKE %s) ORDER BY term LIMIT 20",(interaction.guild_id,f"%{term}%",f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Sözlükte eşleşme bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Sözlük araması\n"+"\n".join(f"#{i} **{t}** — {d[:250]} · {c}" for i,t,d,c in rows),ephemeral=True)
+    @group.command(name="liste",description="Sözlük terimlerini kategoriye göre listele.")
+    async def glossary_list(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori.strip(): cur.execute("SELECT id,term,definition FROM server_glossary WHERE guild_id=%s AND LOWER(category)=LOWER(%s) ORDER BY term LIMIT 30",(interaction.guild_id,kategori.strip()[:40]))
+            else: cur.execute("SELECT id,term,definition FROM server_glossary WHERE guild_id=%s ORDER BY term LIMIT 30",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Sözlük boş.",ephemeral=True)
+        await interaction.response.send_message("Sunucu sözlüğü\n"+"\n".join(f"#{i} **{t}** — {d[:180]}" for i,t,d in rows),ephemeral=True)
+    @group.command(name="sil",description="Sözlük terimini sil (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def glossary_delete(interaction:discord.Interaction,terim_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM server_glossary WHERE id=%s AND guild_id=%s",(terim_id,interaction.guild_id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Terim silindi." if changed else "Terim bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: community_calendar_notes.py =====
+"""Topluluk etkinliklerine ek notlar ve kişisel katılım listesi."""
+def register_community_calendar_notes(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_calendar_notes(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,event_at TIMESTAMPTZ NOT NULL,note VARCHAR(500) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS community_calendar_notes_owner ON community_calendar_notes(guild_id,user_id,event_at);
+        """)
+    group=app_commands.Group(name="etkinlik_notlarim",description="Kişisel etkinlik notlarını ve katılım planlarını sakla")
+    @group.command(name="ekle",description="Kişisel takvimine etkinlik notu ekle.")
+    async def event_note_add(interaction:discord.Interaction,baslik:str,tarih_saat:str,not_:str=""):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or len(not_)>500: return await interaction.response.send_message("Başlık 1-120, not en fazla 500 karakter olmalı.",ephemeral=True)
+        try:
+            from datetime import datetime,timezone
+            moment=datetime.fromisoformat(tarih_saat.replace("Z","+00:00"))
+            if moment.tzinfo is None: moment=moment.replace(tzinfo=timezone.utc)
+            moment=moment.astimezone(timezone.utc)
+        except ValueError: return await interaction.response.send_message("Tarih ISO biçiminde olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_calendar_notes WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=100: return await interaction.response.send_message("En fazla 100 etkinlik notu saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_calendar_notes(guild_id,user_id,title,event_at,note) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,moment,(not_ or "")[:500]))
+            eid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Etkinlik notu kaydedildi. No: {eid}",ephemeral=True)
+    @group.command(name="liste",description="Yaklaşan kişisel etkinlik notlarını göster.")
+    async def event_note_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,event_at,note FROM community_calendar_notes WHERE guild_id=%s AND user_id=%s ORDER BY event_at LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Etkinlik notun yok.",ephemeral=True)
+        await interaction.response.send_message("Kişisel etkinlik notların (UTC)\n"+"\n".join(f"#{i} **{t}** · {d:%d.%m.%Y %H:%M}"+(f" · {n}" if n else "") for i,t,d,n in rows),ephemeral=True)
+    @group.command(name="detay",description="Etkinlik notunun ayrıntılarını görüntüle.")
+    async def event_note_detail(interaction:discord.Interaction,not_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,event_at,note FROM community_calendar_notes WHERE id=%s AND guild_id=%s AND user_id=%s",(not_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Etkinlik notu bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[2] or "Not yok.",color=discord.Color.green())
+        embed.add_field(name="Tarih (UTC)",value=row[1].strftime("%d.%m.%Y %H:%M"))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sil",description="Kişisel etkinlik notunu sil.")
+    async def event_note_delete(interaction:discord.Interaction,not_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_calendar_notes WHERE id=%s AND guild_id=%s AND user_id=%s",(not_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Etkinlik notu silindi." if changed else "Not bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_community_debates(tree,db_cursor)
+register_server_glossary(tree,db_cursor)
+register_community_calendar_notes(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
