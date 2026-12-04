@@ -15055,7 +15055,7 @@ def register_expanded_community_suite(tree, db_cursor):
 def register_expanded_001(parent, db_cursor):
     feature_key = "f001_kitap_kulubu"
     feature_title = "Kitap Kulubu"
-    group = app_commands.Group(name="kitap_kulubu", description="Kitap Kulubu kayıtları ve arşivi")
+    group = app_commands.Group(name="kitap_kulubu_arsiv", description="Kitap Kulubu kayıtları ve arşivi")
     def clean_title(value):
         return " ".join((value or "").split()).strip()[:120]
     def clean_body(value):
