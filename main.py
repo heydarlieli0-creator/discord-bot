@@ -11853,6 +11853,245 @@ register_personal_collections(tree,db_cursor)
 register_trip_wishlist(tree,db_cursor)
 
 
+
+# ===== INLINE: expense_ledger.py =====
+"""Kişisel harcama kayıtları ve dönem özeti; finansal tavsiye vermez."""
+def register_expense_ledger(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_expenses(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                amount NUMERIC(12,2) NOT NULL CHECK(amount>0),currency VARCHAR(8) NOT NULL DEFAULT 'TRY',
+                category VARCHAR(40) NOT NULL DEFAULT 'genel',description VARCHAR(180) NOT NULL DEFAULT '',
+                expense_day DATE NOT NULL DEFAULT CURRENT_DATE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS personal_expenses_owner ON personal_expenses(guild_id,user_id,expense_day DESC);
+        """)
+    group=app_commands.Group(name="harcamalarim",description="Kendi harcamalarını kaydet ve özetini gör")
+    @group.command(name="ekle",description="Yeni bir harcama kaydı oluştur.")
+    async def expense_add(interaction:discord.Interaction,tutar:app_commands.Range[float,0.01,100000000],para_birimi:str="TRY",kategori:str="genel",aciklama:str=""):
+        currency=para_birimi.strip().upper()
+        if currency not in {"TRY","AZN","USD","EUR","GBP"} or len(kategori)>40 or len(aciklama)>180: return await interaction.response.send_message("Para birimi TRY, AZN, USD, EUR veya GBP olmalı; kategori/açıklama çok uzun.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_expenses WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=2000: return await interaction.response.send_message("En fazla 2000 kayıt saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_expenses(guild_id,user_id,amount,currency,category,description) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,tutar,currency,(kategori or "genel")[:40],(aciklama or "")[:180]))
+            eid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Harcama kaydedildi. No: {eid}",ephemeral=True)
+    @group.command(name="liste",description="Son harcamalarını göster.")
+    async def expense_list(interaction:discord.Interaction,para_birimi:str=""):
+        with db_cursor() as (_,cur):
+            if para_birimi.strip(): cur.execute("SELECT id,amount,currency,category,description,expense_day FROM personal_expenses WHERE guild_id=%s AND user_id=%s AND currency=%s ORDER BY expense_day DESC,id DESC LIMIT 20",(interaction.guild_id,interaction.user.id,para_birimi.strip().upper()))
+            else: cur.execute("SELECT id,amount,currency,category,description,expense_day FROM personal_expenses WHERE guild_id=%s AND user_id=%s ORDER BY expense_day DESC,id DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Harcama kaydı bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Son harcamaların\n"+"\n".join(f"#{i} {a:.2f} {c} · {cat} · {d:%d.%m.%Y}"+(f" · {desc}" if desc else "") for i,a,c,cat,desc,d in rows),ephemeral=True)
+    @group.command(name="ozet",description="Bu ayki harcamalarını para birimine göre özetle.")
+    async def expense_summary(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT currency,SUM(amount),COUNT(*) FROM personal_expenses WHERE guild_id=%s AND user_id=%s AND expense_day>=DATE_TRUNC('month',CURRENT_DATE)::date GROUP BY currency ORDER BY currency",(interaction.guild_id,interaction.user.id))
+            totals=cur.fetchall()
+            cur.execute("SELECT currency,category,SUM(amount) FROM personal_expenses WHERE guild_id=%s AND user_id=%s AND expense_day>=DATE_TRUNC('month',CURRENT_DATE)::date GROUP BY currency,category ORDER BY currency,SUM(amount) DESC",(interaction.guild_id,interaction.user.id))
+            cats=cur.fetchall()
+        if not totals: return await interaction.response.send_message("Bu ay kayıtlı harcaman yok.",ephemeral=True)
+        embed=discord.Embed(title="Bu ayın harcama özeti",description="Yalnızca girdiğin kayıtların toplamıdır; finansal tavsiye değildir.",color=discord.Color.orange())
+        for currency,total,count in totals: embed.add_field(name=currency,value=f"{total:.2f} · {count} kayıt")
+        if cats:
+            lines=[f"{currency} · {category}: {amount:.2f}" for currency,category,amount in cats[:12]]
+            embed.add_field(name="Kategori dağılımı",value="\n".join(lines)[:1024],inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="ara",description="Açıklama veya kategoride harcama ara.")
+    async def expense_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,amount,currency,category,expense_day FROM personal_expenses WHERE guild_id=%s AND user_id=%s AND (category ILIKE %s OR description ILIKE %s) ORDER BY expense_day DESC LIMIT 15",(interaction.guild_id,interaction.user.id,f"%{term}%",f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen harcama yok.",ephemeral=True)
+        await interaction.response.send_message("Harcama araması\n"+"\n".join(f"#{i} {a:.2f} {c} · {cat} · {d:%d.%m.%Y}" for i,a,c,cat,d in rows),ephemeral=True)
+    @group.command(name="sil",description="Kendi harcama kaydını sil.")
+    async def expense_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_expenses WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kayıt silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Tüm kayıtlarının toplam ve günlük ortalamasını göster.")
+    async def expense_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT currency,SUM(amount),COUNT(*),MIN(expense_day),MAX(expense_day) FROM personal_expenses WHERE guild_id=%s AND user_id=%s GROUP BY currency ORDER BY currency",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz harcama kaydın yok.",ephemeral=True)
+        embed=discord.Embed(title="Harcama kayıt istatistikleri",color=discord.Color.orange())
+        for currency,total,count,first,last in rows:
+            embed.add_field(name=currency,value=f"Toplam: {total:.2f}\nKayıt: {count}\nAralık: {first:%d.%m.%Y} - {last:%d.%m.%Y}",inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: quote_library.py =====
+"""Kullanıcıların kendi alıntılarını ve kısa sözlerini saklaması."""
+def register_quote_library(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_quotes(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                quote TEXT NOT NULL,author VARCHAR(100) NOT NULL DEFAULT '',
+                source VARCHAR(120) NOT NULL DEFAULT '',tag VARCHAR(40) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS personal_quotes_owner ON personal_quotes(guild_id,user_id,created_at DESC);
+        """)
+    group=app_commands.Group(name="sozlerim",description="Kendi alıntı ve söz arşivini oluştur")
+    @group.command(name="ekle",description="Bir alıntı kaydet.")
+    async def quote_add(interaction:discord.Interaction,metin:str,yazar:str="",kaynak:str="",etiket:str=""):
+        quote=metin.strip()
+        if not quote or len(quote)>1200 or len(yazar)>100 or len(kaynak)>120 or len(etiket)>40: return await interaction.response.send_message("Alıntı 1-1200 karakter olmalı; diğer alanlar da sınırları aşmamalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_quotes WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=500: return await interaction.response.send_message("En fazla 500 alıntı saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_quotes(guild_id,user_id,quote,author,source,tag) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,quote,(yazar or "")[:100],(kaynak or "")[:120],(etiket or "")[:40]))
+            qid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Alıntı kaydedildi. No: {qid}",ephemeral=True)
+    @group.command(name="liste",description="Kayıtlı alıntılarını göster.")
+    async def quote_list(interaction:discord.Interaction,etiket:str=""):
+        with db_cursor() as (_,cur):
+            if etiket.strip(): cur.execute("SELECT id,quote,author FROM personal_quotes WHERE guild_id=%s AND user_id=%s AND LOWER(tag)=LOWER(%s) ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id,etiket.strip()[:40]))
+            else: cur.execute("SELECT id,quote,author FROM personal_quotes WHERE guild_id=%s AND user_id=%s ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Alıntı bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Alıntı arşivin\n"+"\n\n".join(f"#{i} “{q[:220]}”"+(f"\n— {a}" if a else "") for i,q,a in rows),ephemeral=True)
+    @group.command(name="rastgele",description="Arşivinden rastgele bir alıntı seç.")
+    async def quote_random(interaction:discord.Interaction,etiket:str=""):
+        with db_cursor() as (_,cur):
+            if etiket.strip(): cur.execute("SELECT id,quote,author,source FROM personal_quotes WHERE guild_id=%s AND user_id=%s AND LOWER(tag)=LOWER(%s) ORDER BY RANDOM() LIMIT 1",(interaction.guild_id,interaction.user.id,etiket.strip()[:40]))
+            else: cur.execute("SELECT id,quote,author,source FROM personal_quotes WHERE guild_id=%s AND user_id=%s ORDER BY RANDOM() LIMIT 1",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Rastgele seçilecek alıntı yok.",ephemeral=True)
+        embed=discord.Embed(description=f"“{row[1]}”",color=discord.Color.gold())
+        if row[2]: embed.set_author(name=row[2])
+        if row[3]: embed.set_footer(text=row[3])
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="ara",description="Alıntı metni veya yazar adına göre ara.")
+    async def quote_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,quote,author FROM personal_quotes WHERE guild_id=%s AND user_id=%s AND (quote ILIKE %s OR author ILIKE %s OR source ILIKE %s) ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id,*([f"%{term}%"]*3)))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen alıntı yok.",ephemeral=True)
+        await interaction.response.send_message("Alıntı araması\n"+"\n".join(f"#{i} {q[:180]} · {a or 'Yazar yok'}" for i,q,a in rows),ephemeral=True)
+    @group.command(name="detay",description="Alıntının kaynak ve etiket bilgilerini göster.")
+    async def quote_detail(interaction:discord.Interaction,alinti_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT quote,author,source,tag,created_at FROM personal_quotes WHERE id=%s AND guild_id=%s AND user_id=%s",(alinti_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Alıntı bulunamadı.",ephemeral=True)
+        embed=discord.Embed(description=row[0],color=discord.Color.gold())
+        embed.add_field(name="Yazar",value=row[1] or "Belirtilmedi"); embed.add_field(name="Kaynak",value=row[2] or "Belirtilmedi"); embed.add_field(name="Etiket",value=row[3] or "Yok")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sil",description="Bir alıntını sil.")
+    async def quote_delete(interaction:discord.Interaction,alinti_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_quotes WHERE id=%s AND guild_id=%s AND user_id=%s",(alinti_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Alıntı silindi." if changed else "Alıntı bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Alıntı arşivinin özetini göster.")
+    async def quote_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COUNT(DISTINCT tag) FILTER(WHERE tag<>''),COUNT(DISTINCT author) FILTER(WHERE author<> '') FROM personal_quotes WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            total,tags,authors=cur.fetchone()
+        embed=discord.Embed(title="Alıntı arşivi istatistikleri",color=discord.Color.gold())
+        embed.add_field(name="Alıntı",value=str(total)); embed.add_field(name="Etiket",value=str(tags)); embed.add_field(name="Yazar",value=str(authors))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: quiz_deck.py =====
+"""Kişisel soru kartları ve cevap kontrolü."""
+def register_quiz_deck(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_quiz_cards(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                question VARCHAR(500) NOT NULL,answer VARCHAR(500) NOT NULL,
+                category VARCHAR(40) NOT NULL DEFAULT 'genel',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS personal_quiz_owner ON personal_quiz_cards(guild_id,user_id,category);
+            CREATE TABLE IF NOT EXISTS personal_quiz_attempts(
+                id BIGSERIAL PRIMARY KEY,card_id BIGINT NOT NULL REFERENCES personal_quiz_cards(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,correct BOOLEAN NOT NULL,attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+        """)
+    group=app_commands.Group(name="kartquiz",description="Kendi soru-cevap kartlarını oluştur ve kendini dene")
+    @group.command(name="ekle",description="Bir soru ve doğru cevabını kaydet.")
+    async def quiz_add(interaction:discord.Interaction,soru:str,cevap:str,kategori:str="genel"):
+        q=soru.strip(); a=cevap.strip()
+        if not q or len(q)>500 or not a or len(a)>500: return await interaction.response.send_message("Soru ve cevap 1-500 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_quiz_cards WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=300: return await interaction.response.send_message("En fazla 300 soru kartı oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_quiz_cards(guild_id,user_id,question,answer,category) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,q,a,(kategori or "genel")[:40]))
+            qid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Soru kartı oluşturuldu. No: {qid}",ephemeral=True)
+    @group.command(name="liste",description="Soru kartlarını kategoriye göre listele.")
+    async def quiz_list(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori.strip(): cur.execute("SELECT id,question,category FROM personal_quiz_cards WHERE guild_id=%s AND user_id=%s AND LOWER(category)=LOWER(%s) ORDER BY id DESC LIMIT 25",(interaction.guild_id,interaction.user.id,kategori.strip()[:40]))
+            else: cur.execute("SELECT id,question,category FROM personal_quiz_cards WHERE guild_id=%s AND user_id=%s ORDER BY id DESC LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Soru kartı bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Soru kartların\n"+"\n".join(f"#{i} {q[:180]} · {c}" for i,q,c in rows),ephemeral=True)
+    @group.command(name="sor",description="Rastgele bir kart seç ve cevabını kontrol et.")
+    async def quiz_random(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori.strip(): cur.execute("SELECT id,question,answer FROM personal_quiz_cards WHERE guild_id=%s AND user_id=%s AND LOWER(category)=LOWER(%s) ORDER BY RANDOM() LIMIT 1",(interaction.guild_id,interaction.user.id,kategori.strip()[:40]))
+            else: cur.execute("SELECT id,question,answer FROM personal_quiz_cards WHERE guild_id=%s AND user_id=%s ORDER BY RANDOM() LIMIT 1",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Sorulacak kart bulunamadı.",ephemeral=True)
+        view=discord.ui.View(timeout=180)
+        reveal=discord.ui.Button(label="Cevabı göster",style=discord.ButtonStyle.primary)
+        async def reveal_callback(btn_interaction):
+            embed=discord.Embed(title="Cevap",description=row[2],color=discord.Color.teal())
+            await btn_interaction.response.edit_message(embed=embed,view=None)
+        reveal.callback=reveal_callback; view.add_item(reveal)
+        await interaction.response.send_message(f"**Soru:** {row[1]}\nCevabını düşün, hazır olunca düğmeye bas.",view=view,ephemeral=True)
+    @group.command(name="detay",description="Bir soru kartının cevabını görüntüle.")
+    async def quiz_detail(interaction:discord.Interaction,kart_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT question,answer,category FROM personal_quiz_cards WHERE id=%s AND guild_id=%s AND user_id=%s",(kart_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Kart bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.teal())
+        embed.add_field(name="Kategori",value=row[2])
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sil",description="Bir soru kartını sil.")
+    async def quiz_delete(interaction:discord.Interaction,kart_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_quiz_cards WHERE id=%s AND guild_id=%s AND user_id=%s",(kart_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kart silindi." if changed else "Kart bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Kart sayısı ve kategori dağılımını göster.")
+    async def quiz_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COUNT(DISTINCT category) FROM personal_quiz_cards WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            total,categories=cur.fetchone()
+            cur.execute("SELECT category,COUNT(*) FROM personal_quiz_cards WHERE guild_id=%s AND user_id=%s GROUP BY category ORDER BY COUNT(*) DESC LIMIT 8",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        embed=discord.Embed(title="Quiz kartı istatistikleri",color=discord.Color.teal())
+        embed.add_field(name="Soru kartı",value=str(total)); embed.add_field(name="Kategori",value=str(categories))
+        if rows: embed.add_field(name="Dağılım",value="\n".join(f"{c}: {n}" for c,n in rows),inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_expense_ledger(tree,db_cursor)
+register_quote_library(tree,db_cursor)
+register_quiz_deck(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
