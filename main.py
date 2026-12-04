@@ -13186,6 +13186,203 @@ register_creative_challenges(tree,db_cursor)
 register_server_milestones(tree,db_cursor)
 
 
+
+# ===== INLINE: weekly_schedule.py =====
+"""Kişisel haftalık program ve ders/etkinlik planı."""
+def register_weekly_schedule(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_schedule(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                weekday SMALLINT NOT NULL,title VARCHAR(100) NOT NULL,start_time TIME NOT NULL,
+                end_time TIME NOT NULL,location VARCHAR(100) NOT NULL DEFAULT '',
+                note VARCHAR(250) NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(weekday BETWEEN 0 AND 6),CHECK(end_time>start_time)
+            );
+            CREATE INDEX IF NOT EXISTS personal_schedule_owner ON personal_schedule(guild_id,user_id,weekday,start_time);
+        """)
+    group=app_commands.Group(name="programim",description="Kişisel haftalık programını düzenle")
+    @group.command(name="ekle",description="Haftalık programına yeni bir zaman aralığı ekle.")
+    async def schedule_add(interaction:discord.Interaction,gun:app_commands.Range[int,0,6],baslik:str,baslangic:str,bitis:str,yer:str="",not_:str=""):
+        title=" ".join(baslik.split()).strip()
+        try:
+            start=datetime.strptime(baslangic,"%H:%M").time(); end=datetime.strptime(bitis,"%H:%M").time()
+        except ValueError: return await interaction.response.send_message("Saatler SS:DD biçiminde olmalı.",ephemeral=True)
+        if not title or len(title)>100 or len(yer)>100 or len(not_)>250 or end<=start: return await interaction.response.send_message("Başlık veya saat bilgileri geçersiz; bitiş başlangıçtan sonra olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_schedule WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=100: return await interaction.response.send_message("En fazla 100 program kaydı tutabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_schedule(guild_id,user_id,weekday,title,start_time,end_time,location,note) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,gun,title,start,end,(yer or "")[:100],(not_ or "")[:250]))
+            sid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Program kaydı eklendi. No: {sid}",ephemeral=True)
+    @group.command(name="hafta",description="Haftalık programını gün gün göster.")
+    async def schedule_week(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,weekday,title,start_time,end_time,location FROM personal_schedule WHERE guild_id=%s AND user_id=%s ORDER BY weekday,start_time",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Haftalık programın boş.",ephemeral=True)
+        days=["Pazartesi","Salı","Çarşamba","Perşembe","Cuma","Cumartesi","Pazar"]
+        lines=[]
+        for i,day,title,start,end,location in rows: lines.append(f"**{days[day]}** · {start:%H:%M}-{end:%H:%M} · {title}"+(f" · {location}" if location else "")+f" (#{i})")
+        await interaction.response.send_message("Haftalık programın\n"+"\n".join(lines),ephemeral=True)
+    @group.command(name="bugun",description="Bugünün program kayıtlarını göster.")
+    async def schedule_today(interaction:discord.Interaction):
+        weekday=date.today().weekday()
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,start_time,end_time,location FROM personal_schedule WHERE guild_id=%s AND user_id=%s AND weekday=%s ORDER BY start_time",(interaction.guild_id,interaction.user.id,weekday))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bugün için program kaydı yok.",ephemeral=True)
+        await interaction.response.send_message("Bugünkü programın\n"+"\n".join(f"{s:%H:%M}-{e:%H:%M} · **{t}**"+(f" · {l}" if l else "") for t,s,e,l in rows),ephemeral=True)
+    @group.command(name="duzenle",description="Bir program kaydının başlık ve saatlerini değiştir.")
+    async def schedule_edit(interaction:discord.Interaction,kayit_id:int,baslik:str,baslangic:str,bitis:str):
+        title=" ".join(baslik.split()).strip()
+        try: start=datetime.strptime(baslangic,"%H:%M").time(); end=datetime.strptime(bitis,"%H:%M").time()
+        except ValueError: return await interaction.response.send_message("Saatler SS:DD biçiminde olmalı.",ephemeral=True)
+        if not title or len(title)>100 or end<=start: return await interaction.response.send_message("Başlık veya saat aralığı geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_schedule SET title=%s,start_time=%s,end_time=%s WHERE id=%s AND guild_id=%s AND user_id=%s",(title,start,end,kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Program güncellendi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    @group.command(name="sil",description="Haftalık programından bir kaydı sil.")
+    async def schedule_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_schedule WHERE id=%s AND guild_id=%s AND user_id=%s",(kayit_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Program kaydı silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: text_snippets.py =====
+"""Sık kullanılan metinleri özel şablon olarak saklama."""
+def register_text_snippets(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_snippets(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                name VARCHAR(80) NOT NULL,content VARCHAR(1800) NOT NULL,category VARCHAR(40) NOT NULL DEFAULT 'genel',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(guild_id,user_id,name)
+            );
+            CREATE INDEX IF NOT EXISTS personal_snippets_owner ON personal_snippets(guild_id,user_id,category);
+        """)
+    group=app_commands.Group(name="sablonlarim",description="Sık kullandığın metinleri kişisel şablon olarak sakla")
+    @group.command(name="ekle",description="Yeni bir metin şablonu oluştur.")
+    async def snippet_add(interaction:discord.Interaction,ad:str,icerik:str,kategori:str="genel"):
+        name=" ".join(ad.split()).strip(); body=icerik.strip()
+        if not name or len(name)>80 or not body or len(body)>1800 or len(kategori)>40: return await interaction.response.send_message("Ad 1-80, içerik 1-1800 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_snippets WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=100: return await interaction.response.send_message("En fazla 100 şablon saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_snippets(guild_id,user_id,name,content,category) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id,name) DO UPDATE SET content=EXCLUDED.content,category=EXCLUDED.category,updated_at=NOW() RETURNING id",(interaction.guild_id,interaction.user.id,name,body,(kategori or "genel")[:40]))
+            sid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Şablon kaydedildi. No: {sid}",ephemeral=True)
+    @group.command(name="liste",description="Şablonlarını kategoriye göre listele.")
+    async def snippet_list(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori.strip(): cur.execute("SELECT id,name,category,updated_at FROM personal_snippets WHERE guild_id=%s AND user_id=%s AND LOWER(category)=LOWER(%s) ORDER BY updated_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id,kategori.strip()[:40]))
+            else: cur.execute("SELECT id,name,category,updated_at FROM personal_snippets WHERE guild_id=%s AND user_id=%s ORDER BY updated_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Şablon bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Metin şablonların\n"+"\n".join(f"#{i} **{n}** · {c} · {d:%d.%m.%Y}" for i,n,c,d in rows),ephemeral=True)
+    @group.command(name="kullan",description="Bir şablonun metnini özel olarak görüntüle.")
+    async def snippet_use(interaction:discord.Interaction,sablon_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT name,content,category FROM personal_snippets WHERE id=%s AND guild_id=%s AND user_id=%s",(sablon_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Şablon bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.blurple())
+        embed.set_footer(text=row[2])
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="duzenle",description="Bir şablonun içeriğini güncelle.")
+    async def snippet_edit(interaction:discord.Interaction,sablon_id:int,icerik:str):
+        body=icerik.strip()
+        if not body or len(body)>1800: return await interaction.response.send_message("İçerik 1-1800 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_snippets SET content=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s",(body,sablon_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Şablon güncellendi." if changed else "Şablon bulunamadı.",ephemeral=True)
+    @group.command(name="ara",description="Şablon adında veya içeriğinde ara.")
+    async def snippet_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,name,category FROM personal_snippets WHERE guild_id=%s AND user_id=%s AND (name ILIKE %s OR content ILIKE %s) ORDER BY name LIMIT 15",(interaction.guild_id,interaction.user.id,f"%{term}%",f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen şablon yok.",ephemeral=True)
+        await interaction.response.send_message("Şablon araması\n"+"\n".join(f"#{i} {n} · {c}" for i,n,c in rows),ephemeral=True)
+    @group.command(name="sil",description="Bir şablonu sil.")
+    async def snippet_delete(interaction:discord.Interaction,sablon_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_snippets WHERE id=%s AND guild_id=%s AND user_id=%s",(sablon_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Şablon silindi." if changed else "Şablon bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: skill_directory.py =====
+"""Gönüllü üye yetenek ve ilgi alanı rehberi."""
+def register_skill_directory(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS member_skills(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                skill VARCHAR(80) NOT NULL,level VARCHAR(20) NOT NULL DEFAULT 'baslangic',
+                description VARCHAR(300) NOT NULL DEFAULT '',visible BOOLEAN NOT NULL DEFAULT TRUE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(guild_id,user_id,skill)
+            );
+            CREATE INDEX IF NOT EXISTS member_skills_lookup ON member_skills(guild_id,visible,skill);
+        """)
+    group=app_commands.Group(name="yeteneklerim",description="Gönüllü yeteneklerini rehbere ekle")
+    @group.command(name="ekle",description="Bir yeteneğini rehbere ekle.")
+    async def skill_add(interaction:discord.Interaction,yetenek:str,seviye:str="baslangic",aciklama:str=""):
+        skill=" ".join(yetenek.split()).strip()
+        if not skill or len(skill)>80 or seviye not in {"baslangic","orta","ileri"} or len(aciklama)>300: return await interaction.response.send_message("Yetenek, seviye veya açıklama bilgisi geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM member_skills WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=20: return await interaction.response.send_message("En fazla 20 yetenek ekleyebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO member_skills(guild_id,user_id,skill,level,description) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id,skill) DO UPDATE SET level=EXCLUDED.level,description=EXCLUDED.description,visible=TRUE RETURNING id",(interaction.guild_id,interaction.user.id,skill,seviye,(aciklama or "")[:300]))
+            sid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Yetenek rehbere eklendi. No: {sid}",ephemeral=True)
+    @group.command(name="ara",description="Sunucuda bir yetenek veya ilgi alanı ara.")
+    async def skill_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,skill,level,description FROM member_skills WHERE guild_id=%s AND visible=TRUE AND skill ILIKE %s ORDER BY skill LIMIT 25",(interaction.guild_id,f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bu konuda görünür yetenek kaydı yok.",ephemeral=True)
+        await interaction.response.send_message("Yetenek rehberi\n"+"\n".join(f"<@{u}> · **{s}** · {l}"+(f" · {d}" if d else "") for u,s,l,d in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="liste",description="Kendi yetenek kayıtlarını göster.")
+    async def skill_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,skill,level,visible FROM member_skills WHERE guild_id=%s AND user_id=%s ORDER BY skill",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz yetenek eklemedin.",ephemeral=True)
+        await interaction.response.send_message("Yeteneklerin\n"+"\n".join(f"#{i} **{s}** · {l} · {'Görünür' if v else 'Gizli'}" for i,s,l,v in rows),ephemeral=True)
+    @group.command(name="gorunurluk",description="Bir yetenek kaydını rehberde göster veya gizle.")
+    async def skill_visibility(interaction:discord.Interaction,yetenek_id:int,gorunur:bool):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE member_skills SET visible=%s WHERE id=%s AND guild_id=%s AND user_id=%s",(gorunur,yetenek_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Görünürlük güncellendi." if changed else "Yetenek kaydı bulunamadı.",ephemeral=True)
+    @group.command(name="sil",description="Yetenek kaydını kaldır.")
+    async def skill_delete(interaction:discord.Interaction,yetenek_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM member_skills WHERE id=%s AND guild_id=%s AND user_id=%s",(yetenek_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Yetenek silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_weekly_schedule(tree,db_cursor)
+register_text_snippets(tree,db_cursor)
+register_skill_directory(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
