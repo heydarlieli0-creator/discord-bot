@@ -10532,6 +10532,187 @@ register_habit_tracker(tree,db_cursor)
 register_reading_library(tree,db_cursor)
 
 
+
+# ===== INLINE: community_question_board.py =====
+"""Üyelerin birbirine soru sorup yanıtlayabildiği bilgi panosu."""
+def register_question_board(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_questions(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,body VARCHAR(1600) NOT NULL,
+                category VARCHAR(40) NOT NULL DEFAULT 'genel',status VARCHAR(16) NOT NULL DEFAULT 'acik',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),closed_at TIMESTAMPTZ
+            );
+            CREATE INDEX IF NOT EXISTS community_questions_feed ON community_questions(guild_id,status,created_at DESC);
+            CREATE TABLE IF NOT EXISTS community_answers(
+                id BIGSERIAL PRIMARY KEY,question_id BIGINT NOT NULL REFERENCES community_questions(id) ON DELETE CASCADE,
+                guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,body VARCHAR(1600) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS community_answers_question ON community_answers(question_id,created_at);
+        """)
+    group=app_commands.Group(name="soru",description="Topluluk soru-cevap ve bilgi paylaşım panosu")
+    @group.command(name="sor",description="Sunucuya yeni bir soru gönder.")
+    async def ask(interaction:discord.Interaction,baslik:str,aciklama:str,kategori:str="genel"):
+        title=" ".join(baslik.split()).strip(); body=aciklama.strip()
+        if not title or len(title)>120 or not body or len(body)>1600:
+            return await interaction.response.send_message("Başlık en fazla 120, açıklama 1-1600 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_questions WHERE guild_id=%s AND user_id=%s AND created_at>NOW()-INTERVAL '1 hour'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=5:
+                return await interaction.response.send_message("Saatte en fazla 5 soru açabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_questions(guild_id,user_id,title,body,category) VALUES(%s,%s,%s,%s,%s) RETURNING id",
+                        (interaction.guild_id,interaction.user.id,title,body," ".join(kategori.split())[:40] or "genel"))
+            qid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Sorun panoya eklendi. Soru no: {qid}",ephemeral=True)
+    @group.command(name="liste",description="Açık topluluk sorularını göster.")
+    async def question_list(interaction:discord.Interaction,kategori:str=""):
+        with db_cursor() as (_,cur):
+            if kategori.strip():
+                cur.execute("SELECT id,title,category,user_id FROM community_questions WHERE guild_id=%s AND status='acik' AND LOWER(category)=LOWER(%s) ORDER BY created_at DESC LIMIT 12",(interaction.guild_id,kategori.strip()[:40]))
+            else:
+                cur.execute("SELECT id,title,category,user_id FROM community_questions WHERE guild_id=%s AND status='acik' ORDER BY created_at DESC LIMIT 12",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık soru bulunamadı.",ephemeral=True)
+        lines=[f"#{qid} **{title}** · {category} · <@{uid}>" for qid,title,category,uid in rows]
+        await interaction.response.send_message("Açık sorular\n"+"\n".join(lines),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="detay",description="Bir sorunun açıklamasını ve yanıtlarını görüntüle.")
+    async def question_detail(interaction:discord.Interaction,soru_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,title,body,category,status FROM community_questions WHERE id=%s AND guild_id=%s",(soru_id,interaction.guild_id))
+            q=cur.fetchone()
+            if not q: return await interaction.response.send_message("Soru bulunamadı.",ephemeral=True)
+            cur.execute("SELECT id,user_id,body FROM community_answers WHERE question_id=%s ORDER BY created_at LIMIT 8",(soru_id,))
+            answers=cur.fetchall()
+        embed=discord.Embed(title=q[1],description=q[2],color=discord.Color.blurple())
+        embed.add_field(name="Kategori",value=q[3]); embed.add_field(name="Durum",value=q[4])
+        embed.add_field(name="Soruyu soran",value=f"<@{q[0]}>")
+        answer_text="\n\n".join(f"Yanıt #{aid} · <@{uid}>\n{body}" for aid,uid,body in answers) or "Henüz yanıt yok."
+        embed.add_field(name="Yanıtlar",value=answer_text[:1024],inline=False)
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="yanitla",description="Açık bir soruya yanıt gönder.")
+    async def question_answer(interaction:discord.Interaction,soru_id:int,yanit:str):
+        body=yanit.strip()
+        if not body or len(body)>1600: return await interaction.response.send_message("Yanıt 1-1600 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM community_questions WHERE id=%s AND guild_id=%s",(soru_id,interaction.guild_id))
+            q=cur.fetchone()
+            if not q or q[0]!="acik": return await interaction.response.send_message("Soru bulunamadı veya kapalı.",ephemeral=True)
+            cur.execute("INSERT INTO community_answers(question_id,guild_id,user_id,body) VALUES(%s,%s,%s,%s) RETURNING id",(soru_id,interaction.guild_id,interaction.user.id,body))
+            aid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Yanıtın eklendi. Yanıt no: {aid}",ephemeral=True)
+    @group.command(name="cozuldu",description="Kendi sorunu çözüldü olarak işaretle.")
+    async def question_solved(interaction:discord.Interaction,soru_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_questions SET status='cozuldu',closed_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s AND status='acik'",(soru_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Soru çözüldü olarak işaretlendi." if changed else "Yalnızca kendi açık sorunu kapatabilirsin.",ephemeral=True)
+    @group.command(name="yeniden_ac",description="Kendi çözülen sorunu tekrar aç.")
+    async def question_reopen(interaction:discord.Interaction,soru_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_questions SET status='acik',closed_at=NULL WHERE id=%s AND guild_id=%s AND user_id=%s AND status='cozuldu'",(soru_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Soru tekrar açıldı." if changed else "Yeniden açılabilecek sorun bulunamadı.",ephemeral=True)
+    @group.command(name="sil",description="Kendi sorunu ve yanıtlarını sil.")
+    async def question_delete(interaction:discord.Interaction,soru_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_questions WHERE id=%s AND guild_id=%s AND user_id=%s",(soru_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Soru silindi." if changed else "Soru bulunamadı veya sana ait değil.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: community_team_finder.py =====
+"""Oyun, çalışma ve ortak ilgi alanları için ekip bulma."""
+def register_team_finder(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_teams(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                name VARCHAR(70) NOT NULL,topic VARCHAR(120) NOT NULL,description VARCHAR(500) NOT NULL DEFAULT '',
+                capacity SMALLINT NOT NULL DEFAULT 5,status VARCHAR(12) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(guild_id,name)
+            );
+            CREATE TABLE IF NOT EXISTS community_team_members(
+                team_id BIGINT NOT NULL REFERENCES community_teams(id) ON DELETE CASCADE,
+                guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(team_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS community_team_feed ON community_teams(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="ekip",description="Oyun, çalışma ve ilgi alanı ekipleri")
+    @group.command(name="olustur",description="Yeni bir topluluk ekibi oluştur.")
+    async def team_create(interaction:discord.Interaction,ad:str,konu:str,kapasite:app_commands.Range[int,2,20]=5,aciklama:str=""):
+        name=" ".join(ad.split()).strip(); topic=" ".join(konu.split()).strip()
+        if not name or len(name)>70 or not topic or len(topic)>120:
+            return await interaction.response.send_message("Ekip adı 1-70, konu 1-120 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_teams WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık ekip oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_teams(guild_id,owner_id,name,topic,description,capacity) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,name,topic,(aciklama or "")[:500],kapasite))
+            tid=cur.fetchone()[0]
+            cur.execute("INSERT INTO community_team_members(team_id,guild_id,user_id) VALUES(%s,%s,%s)",(tid,interaction.guild_id,interaction.user.id))
+        await interaction.response.send_message(f"Ekip oluşturuldu: {name} (no: {tid})",ephemeral=True)
+    @group.command(name="liste",description="Katılıma açık ekipleri listele.")
+    async def team_list(interaction:discord.Interaction,konu:str=""):
+        with db_cursor() as (_,cur):
+            if konu.strip():
+                cur.execute("SELECT t.id,t.name,t.topic,t.owner_id,t.capacity,COUNT(m.user_id) FROM community_teams t LEFT JOIN community_team_members m ON m.team_id=t.id WHERE t.guild_id=%s AND t.status='open' AND LOWER(t.topic) LIKE LOWER(%s) GROUP BY t.id ORDER BY t.created_at DESC LIMIT 15",(interaction.guild_id,f"%{konu.strip()[:60]}%"))
+            else:
+                cur.execute("SELECT t.id,t.name,t.topic,t.owner_id,t.capacity,COUNT(m.user_id) FROM community_teams t LEFT JOIN community_team_members m ON m.team_id=t.id WHERE t.guild_id=%s AND t.status='open' GROUP BY t.id ORDER BY t.created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Katılıma açık ekip yok.",ephemeral=True)
+        lines=[f"#{tid} **{name}** · {topic} · {count}/{capacity} · lider <@{owner}>" for tid,name,topic,owner,capacity,count in rows]
+        await interaction.response.send_message("Açık ekipler\n"+"\n".join(lines),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Kontenjanı olan açık bir ekibe katıl.")
+    async def team_join(interaction:discord.Interaction,ekip_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT capacity,status FROM community_teams WHERE id=%s AND guild_id=%s FOR UPDATE",(ekip_id,interaction.guild_id))
+            team=cur.fetchone()
+            if not team or team[1]!="open": return await interaction.response.send_message("Açık ekip bulunamadı.",ephemeral=True)
+            cur.execute("SELECT COUNT(*) FROM community_team_members WHERE team_id=%s",(ekip_id,))
+            if cur.fetchone()[0]>=team[0]: return await interaction.response.send_message("Kontenjan dolmuş.",ephemeral=True)
+            cur.execute("INSERT INTO community_team_members(team_id,guild_id,user_id) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(ekip_id,interaction.guild_id,interaction.user.id))
+            joined=cur.rowcount>0
+        await interaction.response.send_message("Ekibe katıldın." if joined else "Zaten ekip üyesisin.",ephemeral=True)
+    @group.command(name="ayril",description="Üyesi olduğun ekipten ayrıl.")
+    async def team_leave(interaction:discord.Interaction,ekip_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT owner_id FROM community_teams WHERE id=%s AND guild_id=%s",(ekip_id,interaction.guild_id))
+            team=cur.fetchone()
+            if not team: return await interaction.response.send_message("Ekip bulunamadı.",ephemeral=True)
+            if team[0]==interaction.user.id: return await interaction.response.send_message("Ekip lideri ayrılamaz; ekibi kapatabilir.",ephemeral=True)
+            cur.execute("DELETE FROM community_team_members WHERE team_id=%s AND user_id=%s",(ekip_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Ekipten ayrıldın." if changed else "Bu ekibin üyesi değilsin.",ephemeral=True)
+    @group.command(name="uyeler",description="Bir ekibin üyelerini görüntüle.")
+    async def team_members(interaction:discord.Interaction,ekip_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT t.name,t.topic,t.owner_id,t.description,m.user_id FROM community_teams t LEFT JOIN community_team_members m ON m.team_id=t.id WHERE t.id=%s AND t.guild_id=%s ORDER BY m.joined_at",(ekip_id,interaction.guild_id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Ekip bulunamadı.",ephemeral=True)
+        name,topic,owner,description,_=rows[0]
+        members=[f"• <@{r[4]}>" for r in rows if r[4] is not None]
+        embed=discord.Embed(title=name,description=description or "Açıklama yok.",color=discord.Color.blurple())
+        embed.add_field(name="Konu",value=topic); embed.add_field(name="Lider",value=f"<@{owner}>")
+        embed.add_field(name=f"Üyeler ({len(members)})",value="\n".join(members)[:1024] or "Henüz üye yok.")
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi oluşturduğun ekibi katılıma kapat.")
+    async def team_close(interaction:discord.Interaction,ekip_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_teams SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(ekip_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Ekip kapatıldı." if changed else "Açık ekibin bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_question_board(tree,db_cursor)
+register_team_finder(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
