@@ -30809,6 +30809,30 @@ def _register_all_expanded_community_groups(tree, db_cursor):
     root_map = {root.name: root for root in roots}
     for root_index, register_function in registrations:
         register_function(root_map[root_names[root_index]], db_cursor)
+    # Discord'un global 100 komut sınırına uymak için ilişkili eski
+    # bağımsız komutları mevcut ilgili grupların altına taşı.
+    stats_group = tree.get_command("istatistik")
+    archive_group = tree.get_command("arsivim")
+    ai_group = root_map["paylasim_merkezi"].get_command("yapay_zeka_kulubu")
+    if stats_group is None or archive_group is None or ai_group is None:
+        raise RuntimeError("Komut taşıma hedef grupları bulunamadı")
+    command_moves = [
+        ("dbdurum", stats_group),
+        ("seviye", stats_group),
+        ("sıralama", stats_group),
+        ("ses", stats_group),
+        ("sesiralama", stats_group),
+        ("kart", archive_group),
+        ("karttema", archive_group),
+        ("karttemasil", archive_group),
+        ("ask", ai_group),
+        ("asktemizle", ai_group),
+    ]
+    for command_name, target_group in command_moves:
+        command = tree.remove_command(command_name)
+        if command is None:
+            raise RuntimeError(f"Taşınacak komut bulunamadı: {command_name}")
+        target_group.add_command(command)
     for root in roots:
         tree.add_command(root)
     return len(registrations)
