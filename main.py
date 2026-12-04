@@ -13598,6 +13598,154 @@ register_community_showcase(tree,db_cursor)
 register_club_directory(tree,db_cursor)
 
 
+
+# ===== INLINE: film_club.py =====
+"""Sunucu üyeleri için film ve dizi kulübü."""
+def register_film_club(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_screening_clubs(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                name VARCHAR(100) NOT NULL,content_title VARCHAR(140) NOT NULL,
+                description VARCHAR(500) NOT NULL DEFAULT '',status VARCHAR(12) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS screening_club_members(
+                club_id BIGINT NOT NULL REFERENCES community_screening_clubs(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(club_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS screening_club_reviews(
+                id BIGSERIAL PRIMARY KEY,club_id BIGINT NOT NULL REFERENCES community_screening_clubs(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,review VARCHAR(900) NOT NULL,rating SMALLINT NOT NULL CHECK(rating BETWEEN 1 AND 5),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(club_id,user_id)
+            );
+        """)
+    group=app_commands.Group(name="film_kulubu",description="Film ve dizi üzerine topluluk kulüpleri")
+    @group.command(name="olustur",description="Bir film veya dizi için kulüp oluştur.")
+    async def film_create(interaction:discord.Interaction,ad:str,icerik:str,aciklama:str=""):
+        name=" ".join(ad.split()).strip(); title=" ".join(icerik.split()).strip()
+        if not name or len(name)>100 or not title or len(title)>140 or len(aciklama)>500: return await interaction.response.send_message("Kulüp veya içerik bilgisi geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_screening_clubs WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık film kulübü oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_screening_clubs(guild_id,owner_id,name,content_title,description) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,name,title,(aciklama or "")[:500]))
+            cid=cur.fetchone()[0]
+            cur.execute("INSERT INTO screening_club_members(club_id,user_id) VALUES(%s,%s)",(cid,interaction.user.id))
+        await interaction.response.send_message(f"Film kulübü oluşturuldu. No: {cid}")
+    @group.command(name="liste",description="Açık film kulüplerini listele.")
+    async def film_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.id,c.name,c.content_title,c.owner_id,COUNT(m.user_id) FROM community_screening_clubs c LEFT JOIN screening_club_members m ON m.club_id=c.id WHERE c.guild_id=%s AND c.status='open' GROUP BY c.id ORDER BY c.created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık film kulübü yok.",ephemeral=True)
+        await interaction.response.send_message("Film kulüpleri\n"+"\n".join(f"#{i} **{n}** · {t} · {count} üye · <@{o}>" for i,n,t,o,count in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Açık bir film kulübüne katıl.")
+    async def film_join(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM community_screening_clubs WHERE id=%s AND guild_id=%s",(kulup_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık kulüp bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO screening_club_members(club_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(kulup_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kulübe katıldın." if changed else "Zaten kulüp üyesisin.",ephemeral=True)
+    @group.command(name="yorum",description="Üyesi olduğun kulübe yorum ve puan bırak.")
+    async def film_review(interaction:discord.Interaction,kulup_id:int,metin:str,puan:app_commands.Range[int,1,5]=5):
+        body=metin.strip()
+        if not body or len(body)>900: return await interaction.response.send_message("Yorum 1-900 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM screening_club_members WHERE club_id=%s AND user_id=%s",(kulup_id,interaction.user.id))
+            if not cur.fetchone(): return await interaction.response.send_message("Kulüp üyesi olmalısın.",ephemeral=True)
+            cur.execute("INSERT INTO screening_club_reviews(club_id,user_id,review,rating) VALUES(%s,%s,%s,%s) ON CONFLICT(club_id,user_id) DO UPDATE SET review=EXCLUDED.review,rating=EXCLUDED.rating,created_at=NOW()",(kulup_id,interaction.user.id,body,puan))
+        await interaction.response.send_message("Yorumun kaydedildi.",ephemeral=True)
+    @group.command(name="yorumlar",description="Kulüp yorumlarını görüntüle.")
+    async def film_reviews(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM community_screening_clubs WHERE id=%s AND guild_id=%s",(kulup_id,interaction.guild_id))
+            if not cur.fetchone(): return await interaction.response.send_message("Kulüp bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,review,rating FROM screening_club_reviews WHERE club_id=%s ORDER BY created_at DESC LIMIT 12",(kulup_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz yorum yok.",ephemeral=True)
+        await interaction.response.send_message("Kulüp yorumları\n"+"\n\n".join(f"<@{u}> · {r}/5\n{v}" for u,v,r in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi film kulübünü kapat.")
+    async def film_close(interaction:discord.Interaction,kulup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_screening_clubs SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(kulup_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Film kulübü kapatıldı." if changed else "Açık kulübün bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: volunteer_board.py =====
+"""Sunucu içinde gönüllü etkinlik ve yardım çağrıları panosu."""
+def register_volunteer_board(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS volunteer_posts(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,details VARCHAR(700) NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'open',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS volunteer_signups(
+                post_id BIGINT NOT NULL REFERENCES volunteer_posts(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,note VARCHAR(200) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(post_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS volunteer_posts_feed ON volunteer_posts(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="gonulluluk",description="Topluluk etkinlikleri için gönüllü çağrıları")
+    @group.command(name="olustur",description="Gönüllü katılımcı aradığın bir etkinlik ilanı aç.")
+    async def volunteer_create(interaction:discord.Interaction,baslik:str,aciklama:str):
+        title=" ".join(baslik.split()).strip(); body=aciklama.strip()
+        if not title or len(title)>120 or not body or len(body)>700: return await interaction.response.send_message("Başlık 1-120, açıklama 1-700 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM volunteer_posts WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=5: return await interaction.response.send_message("En fazla 5 açık çağrı oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO volunteer_posts(guild_id,owner_id,title,details) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,body))
+            pid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Gönüllü çağrısı oluşturuldu. No: {pid}")
+    @group.command(name="liste",description="Açık gönüllü çağrılarını göster.")
+    async def volunteer_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT p.id,p.title,p.owner_id,COUNT(s.user_id) FROM volunteer_posts p LEFT JOIN volunteer_signups s ON s.post_id=p.id WHERE p.guild_id=%s AND p.status='open' GROUP BY p.id ORDER BY p.created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık gönüllü çağrısı yok.",ephemeral=True)
+        await interaction.response.send_message("Gönüllü çağrıları\n"+"\n".join(f"#{i} **{t}** · {n} gönüllü · <@{o}>" for i,t,o,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Bir gönüllü çağrısına katıl.")
+    async def volunteer_join(interaction:discord.Interaction,ilan_id:int,not_:str=""):
+        if len(not_)>200: return await interaction.response.send_message("Not en fazla 200 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status,owner_id FROM volunteer_posts WHERE id=%s AND guild_id=%s",(ilan_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık ilan bulunamadı.",ephemeral=True)
+            if row[1]==interaction.user.id: return await interaction.response.send_message("Kendi ilanına katılamazsın.",ephemeral=True)
+            cur.execute("INSERT INTO volunteer_signups(post_id,user_id,note) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(ilan_id,interaction.user.id,(not_ or "")[:200]))
+            changed=cur.rowcount
+        await interaction.response.send_message("Gönüllü kaydın alındı." if changed else "Zaten gönüllü olmuşsun.",ephemeral=True)
+    @group.command(name="katilimcilar",description="İlanın gönüllülerini göster.")
+    async def volunteer_members(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,owner_id FROM volunteer_posts WHERE id=%s AND guild_id=%s",(ilan_id,interaction.guild_id))
+            post=cur.fetchone()
+            if not post: return await interaction.response.send_message("İlan bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,note FROM volunteer_signups WHERE post_id=%s ORDER BY created_at",(ilan_id,))
+            rows=cur.fetchall()
+        await interaction.response.send_message(f"**{post[0]}**\n"+"\n".join(f"<@{u}>"+(f" · {n}" if n else "") for u,n in rows) if rows else f"**{post[0]}**\nHenüz gönüllü yok.",allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi gönüllü çağrını kapat.")
+    async def volunteer_close(interaction:discord.Interaction,ilan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE volunteer_posts SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(ilan_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("İlan kapatıldı." if changed else "Açık ilan bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_film_club(tree,db_cursor)
+register_volunteer_board(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
