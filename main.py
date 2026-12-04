@@ -13948,6 +13948,180 @@ register_recommendation_board(tree,db_cursor)
 register_community_gallery(tree,db_cursor)
 
 
+
+# ===== INLINE: language_exchange.py =====
+"""Gönüllü dil pratiği eşleşme rehberi."""
+def register_language_exchange(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS language_exchange_profiles(
+                guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                learning VARCHAR(60) NOT NULL,offering VARCHAR(60) NOT NULL,
+                availability VARCHAR(120) NOT NULL DEFAULT '',description VARCHAR(300) NOT NULL DEFAULT '',
+                visible BOOLEAN NOT NULL DEFAULT TRUE,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(guild_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS language_exchange_lookup ON language_exchange_profiles(guild_id,visible,learning,offering);
+        """)
+    group=app_commands.Group(name="dil_eslesme",description="Öğrenmek istediğin ve pratik sunabildiğin dilleri paylaş")
+    @group.command(name="profil",description="Dil pratiği profilini oluştur veya güncelle.")
+    async def exchange_profile(interaction:discord.Interaction,ogrenmek:str,sunmak:str,uygunluk:str="",aciklama:str=""):
+        learn=" ".join(ogrenmek.split()).strip(); offer=" ".join(sunmak.split()).strip()
+        if not learn or len(learn)>60 or not offer or len(offer)>60 or len(uygunluk)>120 or len(aciklama)>300: return await interaction.response.send_message("Dil ve açıklama alanları geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO language_exchange_profiles(guild_id,user_id,learning,offering,availability,description) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET learning=EXCLUDED.learning,offering=EXCLUDED.offering,availability=EXCLUDED.availability,description=EXCLUDED.description,visible=TRUE,updated_at=NOW()",(interaction.guild_id,interaction.user.id,learn,offer,(uygunluk or "")[:120],(aciklama or "")[:300]))
+        await interaction.response.send_message("Dil pratiği profilin kaydedildi ve rehberde görünür.",ephemeral=True)
+    @group.command(name="ara",description="Belirli bir dili öğrenen veya pratik sunan üyeleri bul.")
+    async def exchange_search(interaction:discord.Interaction,dil:str):
+        term=dil.strip()
+        if len(term)<2 or len(term)>60: return await interaction.response.send_message("Dil adı 2-60 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,learning,offering,availability,description FROM language_exchange_profiles WHERE guild_id=%s AND visible=TRUE AND (learning ILIKE %s OR offering ILIKE %s) ORDER BY updated_at DESC LIMIT 20",(interaction.guild_id,f"%{term}%",f"%{term}%"))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen dil pratiği profili bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Dil pratiği rehberi\n"+"\n".join(f"<@{u}> · Öğreniyor: {l} · Pratik sunuyor: {o}"+(f" · Uygunluk: {a}" if a else "")+(f" · {d}" if d else "") for u,l,o,a,d in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="profilim",description="Kendi dil pratiği profilini görüntüle.")
+    async def exchange_mine(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT learning,offering,availability,description,visible FROM language_exchange_profiles WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Henüz dil pratiği profilin yok.",ephemeral=True)
+        embed=discord.Embed(title="Dil pratiği profilin",description=row[3] or "Açıklama yok.",color=discord.Color.teal())
+        embed.add_field(name="Öğrenmek istediğin",value=row[0]); embed.add_field(name="Pratik sunabildiğin",value=row[1])
+        embed.add_field(name="Uygunluk",value=row[2] or "Belirtilmedi"); embed.add_field(name="Rehberde görünür",value="Evet" if row[4] else "Hayır")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="gorunurluk",description="Dil pratiği profilini rehberde göster veya gizle.")
+    async def exchange_visibility(interaction:discord.Interaction,gorunur:bool):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE language_exchange_profiles SET visible=%s,updated_at=NOW() WHERE guild_id=%s AND user_id=%s",(gorunur,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Profil görünürlüğü güncellendi." if changed else "Önce profil oluşturmalısın.",ephemeral=True)
+    @group.command(name="sil",description="Dil pratiği profilini kaldır.")
+    async def exchange_delete(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM language_exchange_profiles WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Profil kaldırıldı." if changed else "Profil bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: writing_prompts.py =====
+"""Topluluk için kısa yazı ve yaratıcılık istemleri."""
+def register_writing_prompts(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS writing_prompts(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,creator_id BIGINT NOT NULL,
+                prompt VARCHAR(500) NOT NULL,active BOOLEAN NOT NULL DEFAULT TRUE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS writing_prompt_entries(
+                id BIGSERIAL PRIMARY KEY,prompt_id BIGINT NOT NULL REFERENCES writing_prompts(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,entry VARCHAR(1500) NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(prompt_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS writing_prompts_feed ON writing_prompts(guild_id,active,created_at DESC);
+        """)
+    group=app_commands.Group(name="yazi_oyunu",description="Yazı istemleri ve topluluk yazıları")
+    @group.command(name="olustur",description="Yeni bir yazı istemi oluştur.")
+    async def writing_create(interaction:discord.Interaction,istem:str):
+        prompt=istem.strip()
+        if not prompt or len(prompt)>500: return await interaction.response.send_message("İstem 1-500 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO writing_prompts(guild_id,creator_id,prompt) VALUES(%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,prompt))
+            pid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Yazı istemi oluşturuldu. No: {pid}")
+    @group.command(name="liste",description="Aktif yazı istemlerini göster.")
+    async def writing_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT p.id,p.prompt,p.creator_id,COUNT(e.id) FROM writing_prompts p LEFT JOIN writing_prompt_entries e ON e.prompt_id=p.id WHERE p.guild_id=%s AND p.active=TRUE GROUP BY p.id ORDER BY p.created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Aktif yazı istemi yok.",ephemeral=True)
+        await interaction.response.send_message("Yazı istemleri\n"+"\n".join(f"#{i} {p[:180]} · {n} yanıt · <@{u}>" for i,p,u,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="yaz",description="Bir yazı istemine yanıt gönder.")
+    async def writing_submit(interaction:discord.Interaction,istem_id:int,yazi:str):
+        body=yazi.strip()
+        if not body or len(body)>1500: return await interaction.response.send_message("Yazı 1-1500 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT active FROM writing_prompts WHERE id=%s AND guild_id=%s",(istem_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or not row[0]: return await interaction.response.send_message("Aktif yazı istemi bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO writing_prompt_entries(prompt_id,user_id,entry) VALUES(%s,%s,%s) ON CONFLICT(prompt_id,user_id) DO UPDATE SET entry=EXCLUDED.entry,created_at=NOW()",(istem_id,interaction.user.id,body))
+        await interaction.response.send_message("Yazın kaydedildi.",ephemeral=True)
+    @group.command(name="yanitlar",description="Bir yazı istemine gelen yanıtları göster.")
+    async def writing_entries(interaction:discord.Interaction,istem_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT prompt FROM writing_prompts WHERE id=%s AND guild_id=%s",(istem_id,interaction.guild_id))
+            prompt=cur.fetchone()
+            if not prompt: return await interaction.response.send_message("İstem bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,entry FROM writing_prompt_entries WHERE prompt_id=%s ORDER BY created_at DESC LIMIT 12",(istem_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz yazı gönderilmemiş.",ephemeral=True)
+        await interaction.response.send_message(f"**{prompt[0]}**\n"+"\n\n".join(f"<@{u}>\n{e[:500]}" for u,e in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi yazı istemini kapat.")
+    async def writing_close(interaction:discord.Interaction,istem_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE writing_prompts SET active=FALSE WHERE id=%s AND guild_id=%s AND creator_id=%s AND active=TRUE",(istem_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Yazı istemi kapatıldı." if changed else "Aktif istem bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: community_badges.py =====
+"""Üyelerin birbirine olumlu topluluk rozetleri önermesi."""
+def register_community_badges(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_badge_nominations(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,sender_id BIGINT NOT NULL,
+                recipient_id BIGINT NOT NULL,badge VARCHAR(40) NOT NULL,message VARCHAR(250) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(sender_id<>recipient_id)
+            );
+            CREATE INDEX IF NOT EXISTS community_badges_received ON community_badge_nominations(guild_id,recipient_id,created_at DESC);
+        """)
+    group=app_commands.Group(name="topluluk_rozeti",description="Üyelere olumlu katkı rozetleri öner")
+    @group.command(name="oner",description="Bir üyeye olumlu katkı rozeti öner.")
+    async def badge_nominate(interaction:discord.Interaction,uye:discord.Member,rozet:str,mesaj:str=""):
+        if uye.bot or uye.id==interaction.user.id: return await interaction.response.send_message("Kendine veya botlara rozet öneremezsin.",ephemeral=True)
+        if rozet not in {"yardimsever","yaratici","paylasimci","aktif","nazik","ekip_oyuncusu"} or len(mesaj)>250: return await interaction.response.send_message("Rozet türü veya mesaj geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_badge_nominations WHERE guild_id=%s AND sender_id=%s AND created_at>NOW()-INTERVAL '1 day'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=10: return await interaction.response.send_message("Günde en fazla 10 rozet önerisi gönderebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_badge_nominations(guild_id,sender_id,recipient_id,badge,message) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,uye.id,rozet,(mesaj or "")[:250]))
+            bid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Rozet önerin kaydedildi. No: {bid}",ephemeral=True)
+    @group.command(name="gelen",description="Sana önerilen topluluk rozetlerini gör.")
+    async def badge_received(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT sender_id,badge,message,created_at FROM community_badge_nominations WHERE guild_id=%s AND recipient_id=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz rozet önerin yok.",ephemeral=True)
+        await interaction.response.send_message("Sana önerilen rozetler\n"+"\n".join(f"<@{u}> · **{b}** · {m or 'Mesaj yok'} · {d:%d.%m.%Y}" for u,b,m,d in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="gonderdiklerim",description="Gönderdiğin rozet önerilerini göster.")
+    async def badge_sent(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,recipient_id,badge,message FROM community_badge_nominations WHERE guild_id=%s AND sender_id=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Gönderdiğin rozet önerisi yok.",ephemeral=True)
+        await interaction.response.send_message("Gönderdiğin öneriler\n"+"\n".join(f"#{i} <@{u}> · {b} · {m}" for i,u,b,m in rows),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sil",description="Kendi gönderdiğin rozet önerisini sil.")
+    async def badge_delete(interaction:discord.Interaction,oner_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_badge_nominations WHERE id=%s AND guild_id=%s AND sender_id=%s",(oner_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Öneri silindi." if changed else "Öneri bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_language_exchange(tree,db_cursor)
+register_writing_prompts(tree,db_cursor)
+register_community_badges(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
