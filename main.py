@@ -14870,6 +14870,34 @@ def register_daily_quote(tree,db_cursor):
 register_daily_quote(tree,db_cursor)
 
 
+
+# ===== INLINE: server_quick_tools.py =====
+"""Küçük sunucu yardımcı komutları."""
+def register_server_quick_tools(tree,db_cursor):
+    group=app_commands.Group(name="sunucu_araclari",description="Sunucu için hızlı yardımcı araçlar")
+    @group.command(name="kanallar",description="Sunucudaki metin ve ses kanalı sayılarını göster.")
+    async def channel_counts(interaction:discord.Interaction):
+        text_count=sum(1 for c in interaction.guild.channels if isinstance(c,discord.TextChannel))
+        voice_count=sum(1 for c in interaction.guild.channels if isinstance(c,(discord.VoiceChannel,discord.StageChannel)))
+        category_count=sum(1 for c in interaction.guild.channels if isinstance(c,discord.CategoryChannel))
+        embed=discord.Embed(title=f"{interaction.guild.name} — kanal özeti",color=discord.Color.blurple())
+        embed.add_field(name="Metin kanalı",value=str(text_count)); embed.add_field(name="Ses kanalı",value=str(voice_count))
+        embed.add_field(name="Kategori",value=str(category_count)); embed.add_field(name="Toplam",value=str(len(interaction.guild.channels)))
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="roller",description="Sunucudaki rol sayısını ve en yüksek rolünü göster.")
+    async def role_counts(interaction:discord.Interaction):
+        roles=[r for r in interaction.guild.roles if not r.is_default()]
+        embed=discord.Embed(title="Rol özeti",color=discord.Color.blurple())
+        embed.add_field(name="Toplam rol",value=str(len(roles)))
+        embed.add_field(name="En yüksek rol",value=interaction.guild.roles[-1].name if roles else "Yok")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_server_quick_tools(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
