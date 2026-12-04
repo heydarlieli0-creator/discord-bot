@@ -29,6 +29,8 @@ jobs:
           print("Flask", flask.__version__ if hasattr(flask, "__version__") else "installed")
           print("psycopg2", psycopg2.__version__)
           print("Groq and Pillow imports OK")
+          print("discord.Client.listen:", hasattr(discord.Client, "listen"))
+          print("discord.Client.add_listener:", hasattr(discord.Client, "add_listener"))
           PY
       - name: Audit slash-command names
         run: |
