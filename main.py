@@ -14454,6 +14454,105 @@ register_game_nights(tree,db_cursor)
 register_community_glossary_suggestions(tree,db_cursor)
 
 
+
+# ===== INLINE: community_awards.py =====
+"""Dönemlik topluluk ödülleri için aday gösterme ve oylama."""
+def register_community_awards(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_award_rounds(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,creator_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,status VARCHAR(12) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS community_award_nominations(
+                id BIGSERIAL PRIMARY KEY,round_id BIGINT NOT NULL REFERENCES community_award_rounds(id) ON DELETE CASCADE,
+                nominee_id BIGINT NOT NULL,nominator_id BIGINT NOT NULL,category VARCHAR(40) NOT NULL,
+                reason VARCHAR(300) NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(round_id,nominee_id,category)
+            );
+            CREATE TABLE IF NOT EXISTS community_award_votes(
+                nomination_id BIGINT NOT NULL REFERENCES community_award_nominations(id) ON DELETE CASCADE,
+                voter_id BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(nomination_id,voter_id)
+            );
+            CREATE INDEX IF NOT EXISTS community_award_rounds_feed ON community_award_rounds(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="topluluk_odulleri",description="Topluluk ödül dönemi aç, aday göster ve oy kullan")
+    @group.command(name="donem_ac",description="Yeni bir ödül dönemi başlat (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def award_round_create(interaction:discord.Interaction,baslik:str):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120: return await interaction.response.send_message("Başlık 1-120 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_award_rounds WHERE guild_id=%s AND status='open'",(interaction.guild_id,))
+            if cur.fetchone()[0]>=1: return await interaction.response.send_message("Önce açık ödül dönemini kapatmalısın.",ephemeral=True)
+            cur.execute("INSERT INTO community_award_rounds(guild_id,creator_id,title) VALUES(%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Ödül dönemi açıldı. No: {rid}")
+    @group.command(name="donemler",description="Ödül dönemlerini listele.")
+    async def award_round_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,status,created_at FROM community_award_rounds WHERE guild_id=%s ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Ödül dönemi bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Ödül dönemleri\n"+"\n".join(f"#{i} **{t}** · {s} · {d:%d.%m.%Y}" for i,t,s,d in rows),ephemeral=True)
+    @group.command(name="aday_goster",description="Bir üyeyi belirli bir kategori için aday göster.")
+    async def award_nominate(interaction:discord.Interaction,donem_id:int,uye:discord.Member,kategori:str,neden:str=""):
+        category=" ".join(kategori.split()).strip()
+        if uye.bot or uye.id==interaction.user.id: return await interaction.response.send_message("Kendini veya botları aday gösteremezsin.",ephemeral=True)
+        if not category or len(category)>40 or len(neden)>300: return await interaction.response.send_message("Kategori 1-40, neden en fazla 300 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM community_award_rounds WHERE id=%s AND guild_id=%s",(donem_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık ödül dönemi bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO community_award_nominations(round_id,nominee_id,nominator_id,category,reason) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(round_id,nominee_id,category) DO UPDATE SET reason=EXCLUDED.reason,nominator_id=EXCLUDED.nominator_id",(donem_id,uye.id,interaction.user.id,category,(neden or "")[:300]))
+        await interaction.response.send_message("Aday gösterme kaydedildi.",ephemeral=True)
+    @group.command(name="adaylar",description="Bir ödül dönemindeki adayları ve oy sayılarını gör.")
+    async def award_nominees(interaction:discord.Interaction,donem_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,status FROM community_award_rounds WHERE id=%s AND guild_id=%s",(donem_id,interaction.guild_id))
+            round_row=cur.fetchone()
+            if not round_row: return await interaction.response.send_message("Ödül dönemi bulunamadı.",ephemeral=True)
+            cur.execute("SELECT n.id,n.nominee_id,n.category,n.reason,COUNT(v.voter_id) FROM community_award_nominations n LEFT JOIN community_award_votes v ON v.nomination_id=n.id WHERE n.round_id=%s GROUP BY n.id ORDER BY n.category,COUNT(v.voter_id) DESC",(donem_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz aday yok.",ephemeral=True)
+        lines=[f"#{i} <@{u}> · **{c}** · {votes} oy"+(f" · {reason}" if reason else "") for i,u,c,reason,votes in rows]
+        await interaction.response.send_message(f"**{round_row[0]}** — adaylar\n"+"\n".join(lines),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="oy",description="Bir adaya oy ver.")
+    async def award_vote(interaction:discord.Interaction,aday_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT r.status,n.nominee_id FROM community_award_nominations n JOIN community_award_rounds r ON r.id=n.round_id WHERE n.id=%s AND r.guild_id=%s",(aday_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Aday veya açık ödül dönemi bulunamadı.",ephemeral=True)
+            if row[1]==interaction.user.id: return await interaction.response.send_message("Kendine oy veremezsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_award_votes(nomination_id,voter_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(aday_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Oyun kaydedildi." if changed else "Bu adaya zaten oy verdin.",ephemeral=True)
+    @group.command(name="kazananlar",description="Ödül döneminin oy sıralamasını göster.")
+    async def award_results(interaction:discord.Interaction,donem_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title FROM community_award_rounds WHERE id=%s AND guild_id=%s",(donem_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Ödül dönemi bulunamadı.",ephemeral=True)
+            cur.execute("SELECT n.category,n.nominee_id,COUNT(v.voter_id) FROM community_award_nominations n LEFT JOIN community_award_votes v ON v.nomination_id=n.id WHERE n.round_id=%s GROUP BY n.id ORDER BY n.category,COUNT(v.voter_id) DESC",(donem_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Aday bulunamadı.",ephemeral=True)
+        await interaction.response.send_message(f"**{row[0]}** — oy sıralaması\n"+"\n".join(f"{category}: <@{uid}> — {votes} oy" for category,uid,votes in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="donem_kapat",description="Ödül dönemini kapat (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def award_round_close(interaction:discord.Interaction,donem_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE community_award_rounds SET status='closed' WHERE id=%s AND guild_id=%s AND status='open'",(donem_id,interaction.guild_id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Ödül dönemi kapatıldı." if changed else "Açık ödül dönemi bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_community_awards(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
