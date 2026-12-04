@@ -30,8 +30,11 @@ def run_web():
    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
 
 def keep_alive():
-   t = threading.Thread(target=run_web)
+   if os.environ.get("DISABLE_WEB_SERVER", "").strip().lower() in {"1", "true", "yes", "on"}:
+       return None
+   t = threading.Thread(target=run_web, daemon=True)
    t.start()
+   return t
 
 # API Anahtarları
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
