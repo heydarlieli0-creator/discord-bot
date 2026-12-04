@@ -12323,6 +12323,261 @@ register_resource_shelf(tree,db_cursor)
 register_server_suggestion_board(tree,db_cursor)
 
 
+
+# ===== INLINE: shared_project_board.py =====
+"""Sunucu üyeleri için ortak proje kartları ve görev atamaları."""
+def register_shared_project_board(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS shared_projects(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,description VARCHAR(1000) NOT NULL DEFAULT '',
+                status VARCHAR(16) NOT NULL DEFAULT 'acik',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(status IN ('acik','tamamlandi','arsiv'))
+            );
+            CREATE TABLE IF NOT EXISTS shared_project_members(
+                project_id BIGINT NOT NULL REFERENCES shared_projects(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,role VARCHAR(40) NOT NULL DEFAULT 'uye',
+                joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(project_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS shared_project_tasks(
+                id BIGSERIAL PRIMARY KEY,project_id BIGINT NOT NULL REFERENCES shared_projects(id) ON DELETE CASCADE,
+                title VARCHAR(140) NOT NULL,assignee_id BIGINT,status VARCHAR(16) NOT NULL DEFAULT 'bekliyor',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('bekliyor','devam','tamamlandi'))
+            );
+            CREATE INDEX IF NOT EXISTS shared_projects_feed ON shared_projects(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="projeler",description="Sunucu içinde ortak projeler oluştur ve takip et")
+    @group.command(name="olustur",description="Yeni bir ortak proje başlat.")
+    async def project_create(interaction:discord.Interaction,baslik:str,aciklama:str=""):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or len(aciklama)>1000: return await interaction.response.send_message("Başlık 1-120, açıklama en fazla 1000 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM shared_projects WHERE guild_id=%s AND owner_id=%s AND status='acik'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=5: return await interaction.response.send_message("En fazla 5 açık proje yönetebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO shared_projects(guild_id,owner_id,title,description) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,(aciklama or "")[:1000]))
+            pid=cur.fetchone()[0]
+            cur.execute("INSERT INTO shared_project_members(project_id,user_id,role) VALUES(%s,%s,'lider')",(pid,interaction.user.id))
+        await interaction.response.send_message(f"Proje oluşturuldu. No: {pid}",ephemeral=True)
+    @group.command(name="liste",description="Sunucudaki açık projeleri listele.")
+    async def project_list(interaction:discord.Interaction,durum:str="acik"):
+        if durum not in {"acik","tamamlandi","arsiv","hepsi"}: return await interaction.response.send_message("Geçersiz durum filtresi.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            if durum=="hepsi": cur.execute("SELECT p.id,p.title,p.owner_id,p.status,COUNT(m.user_id) FROM shared_projects p LEFT JOIN shared_project_members m ON m.project_id=p.id WHERE p.guild_id=%s GROUP BY p.id ORDER BY p.created_at DESC LIMIT 20",(interaction.guild_id,))
+            else: cur.execute("SELECT p.id,p.title,p.owner_id,p.status,COUNT(m.user_id) FROM shared_projects p LEFT JOIN shared_project_members m ON m.project_id=p.id WHERE p.guild_id=%s AND p.status=%s GROUP BY p.id ORDER BY p.created_at DESC LIMIT 20",(interaction.guild_id,durum))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Proje bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Projeler\n"+"\n".join(f"#{i} **{t}** · {s} · {n} üye · lider <@{o}>" for i,t,o,s,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Açık bir projeye katıl.")
+    async def project_join(interaction:discord.Interaction,proje_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM shared_projects WHERE id=%s AND guild_id=%s",(proje_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="acik": return await interaction.response.send_message("Açık proje bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO shared_project_members(project_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(proje_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Projeye katıldın." if changed else "Zaten proje üyesisin.",ephemeral=True)
+    @group.command(name="ayril",description="Bir projeden ayrıl.")
+    async def project_leave(interaction:discord.Interaction,proje_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT owner_id FROM shared_projects WHERE id=%s AND guild_id=%s",(proje_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Proje bulunamadı.",ephemeral=True)
+            if row[0]==interaction.user.id: return await interaction.response.send_message("Proje lideri projeyi arşivlemeli.",ephemeral=True)
+            cur.execute("DELETE FROM shared_project_members WHERE project_id=%s AND user_id=%s",(proje_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Projeden ayrıldın." if changed else "Proje üyesi değilsin.",ephemeral=True)
+    @group.command(name="gorev_ekle",description="Üyesi olduğun projeye görev ekle.")
+    async def project_task_add(interaction:discord.Interaction,proje_id:int,baslik:str,atanan:discord.Member=None):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>140: return await interaction.response.send_message("Görev başlığı 1-140 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT p.owner_id FROM shared_projects p JOIN shared_project_members m ON m.project_id=p.id WHERE p.id=%s AND p.guild_id=%s AND m.user_id=%s AND p.status='acik'",(proje_id,interaction.guild_id,interaction.user.id))
+            project=cur.fetchone()
+            if not project: return await interaction.response.send_message("Bu açık projenin üyesi değilsin.",ephemeral=True)
+            if atanan:
+                cur.execute("SELECT 1 FROM shared_project_members WHERE project_id=%s AND user_id=%s",(proje_id,atanan.id))
+                if not cur.fetchone(): return await interaction.response.send_message("Görev yalnızca proje üyesine atanabilir.",ephemeral=True)
+            cur.execute("INSERT INTO shared_project_tasks(project_id,title,assignee_id) VALUES(%s,%s,%s) RETURNING id",(proje_id,title,atanan.id if atanan else None))
+            tid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Görev eklendi. No: {tid}",ephemeral=True)
+    @group.command(name="gorevler",description="Bir projenin görevlerini listele.")
+    async def project_tasks(interaction:discord.Interaction,proje_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT p.title FROM shared_projects p JOIN shared_project_members m ON m.project_id=p.id WHERE p.id=%s AND p.guild_id=%s AND m.user_id=%s",(proje_id,interaction.guild_id,interaction.user.id))
+            project=cur.fetchone()
+            if not project: return await interaction.response.send_message("Proje üyesi değilsin.",ephemeral=True)
+            cur.execute("SELECT id,title,assignee_id,status FROM shared_project_tasks WHERE project_id=%s ORDER BY id DESC LIMIT 20",(proje_id,))
+            rows=cur.fetchall()
+        await interaction.response.send_message(f"**{project[0]} — görevler**\n"+"\n".join(f"#{i} {t} · {s}"+(f" · <@{u}>" if u else "") for i,t,u,s in rows) if rows else "Bu projede görev yok.",allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="gorev_durum",description="Proje görev durumunu güncelle.")
+    async def project_task_status(interaction:discord.Interaction,gorev_id:int,durum:str):
+        if durum not in {"bekliyor","devam","tamamlandi"}: return await interaction.response.send_message("Durum bekliyor, devam veya tamamlandi olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE shared_project_tasks t SET status=%s FROM shared_project_members m WHERE t.id=%s AND m.project_id=t.project_id AND m.user_id=%s AND m.project_id IN (SELECT id FROM shared_projects WHERE guild_id=%s) ",(durum,gorev_id,interaction.user.id,interaction.guild_id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Görev güncellendi." if changed else "Görev bulunamadı veya proje üyesi değilsin.",ephemeral=True)
+    @group.command(name="arsivle",description="Kendi projenin durumunu tamamlandı veya arşiv yap.")
+    async def project_archive(interaction:discord.Interaction,proje_id:int,durum:str="arsiv"):
+        if durum not in {"tamamlandi","arsiv"}: return await interaction.response.send_message("Durum tamamlandi veya arsiv olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE shared_projects SET status=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='acik'",(durum,proje_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Proje güncellendi." if changed else "Açık projen bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: member_introductions.py =====
+"""Sunucu üyeleri için gönüllü tanışma kartları."""
+def register_member_introductions(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS member_introductions(
+                guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                about VARCHAR(500) NOT NULL DEFAULT '',interests VARCHAR(300) NOT NULL DEFAULT '',
+                favorite_topic VARCHAR(100) NOT NULL DEFAULT '',updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(guild_id,user_id)
+            );
+        """)
+    group=app_commands.Group(name="tanitimim",description="Kendi isteğinle sunucu tanıtım kartı oluştur")
+    @group.command(name="duzenle",description="Tanıtım kartını oluştur veya güncelle.")
+    async def intro_edit(interaction:discord.Interaction,hakkimda:str,ilgi_alanlari:str="",favori_konu:str=""):
+        if len(hakkimda)>500 or len(ilgi_alanlari)>300 or len(favori_konu)>100: return await interaction.response.send_message("Hakkımda 500, ilgi alanları 300, favori konu 100 karakteri aşamaz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO member_introductions(guild_id,user_id,about,interests,favorite_topic) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET about=EXCLUDED.about,interests=EXCLUDED.interests,favorite_topic=EXCLUDED.favorite_topic,updated_at=NOW()",(interaction.guild_id,interaction.user.id,hakkimda,(ilgi_alanlari or "")[:300],(favori_konu or "")[:100]))
+        await interaction.response.send_message("Tanıtım kartın kaydedildi.",ephemeral=True)
+    @group.command(name="goster",description="Kendi tanıtım kartını görüntüle.")
+    async def intro_show(interaction:discord.Interaction,uye:discord.Member=None):
+        member=uye or interaction.user
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT about,interests,favorite_topic,updated_at FROM member_introductions WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,member.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Bu üyenin paylaşılmış tanıtım kartı yok.",ephemeral=True)
+        embed=discord.Embed(title=f"{member.display_name} — tanıtım",description=row[0] or "Hakkımda bilgisi yok.",color=discord.Color.blurple())
+        embed.set_thumbnail(url=member.display_avatar.url)
+        embed.add_field(name="İlgi alanları",value=row[1] or "Belirtilmedi",inline=False)
+        embed.add_field(name="Favori konu",value=row[2] or "Belirtilmedi")
+        embed.set_footer(text=f"Son güncelleme: {row[3]:%d.%m.%Y}")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="kesfet",description="Tanıtım kartı paylaşan sunucu üyelerini keşfet.")
+    async def intro_discover(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id,interests,favorite_topic FROM member_introductions WHERE guild_id=%s ORDER BY updated_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz tanıtım kartı paylaşılmamış.",ephemeral=True)
+        lines=[]
+        for uid,interests,topic in rows:
+            member=interaction.guild.get_member(uid)
+            if member: lines.append(f"**{member.display_name}** · {interests or 'İlgi alanı yok'} · {topic or 'Favori konu yok'}")
+        await interaction.response.send_message("Tanıtım kartları\n"+"\n".join(lines) if lines else "Görüntülenecek üye bulunamadı.",ephemeral=True)
+    @group.command(name="sil",description="Tanıtım kartını kaldır.")
+    async def intro_delete(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM member_introductions WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Tanıtım kartın kaldırıldı." if changed else "Tanıtım kartın yok.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: study_groups.py =====
+"""Ortak çalışma oturumları için küçük çalışma grupları."""
+def register_study_groups(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS study_groups(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                name VARCHAR(80) NOT NULL,subject VARCHAR(100) NOT NULL,description VARCHAR(400) NOT NULL DEFAULT '',
+                capacity SMALLINT NOT NULL DEFAULT 6,status VARCHAR(12) NOT NULL DEFAULT 'open',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS study_group_members(
+                group_id BIGINT NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(group_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS study_group_sessions(
+                id BIGSERIAL PRIMARY KEY,group_id BIGINT NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+                host_id BIGINT NOT NULL,topic VARCHAR(120) NOT NULL,starts_at TIMESTAMPTZ NOT NULL,
+                duration_minutes SMALLINT NOT NULL DEFAULT 45,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS study_groups_feed ON study_groups(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="calisma_grubu",description="Birlikte ders veya proje çalışmak için grup kur")
+    @group.command(name="olustur",description="Yeni bir çalışma grubu oluştur.")
+    async def study_create(interaction:discord.Interaction,ad:str,konu:str,kapasite:app_commands.Range[int,2,25]=6,aciklama:str=""):
+        name=" ".join(ad.split()).strip(); subject=" ".join(konu.split()).strip()
+        if not name or len(name)>80 or not subject or len(subject)>100 or len(aciklama)>400: return await interaction.response.send_message("Grup adı, konu veya açıklama uzunluğu geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM study_groups WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık çalışma grubu oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO study_groups(guild_id,owner_id,name,subject,description,capacity) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,name,subject,(aciklama or "")[:400],kapasite))
+            gid=cur.fetchone()[0]
+            cur.execute("INSERT INTO study_group_members(group_id,user_id) VALUES(%s,%s)",(gid,interaction.user.id))
+        await interaction.response.send_message(f"Çalışma grubu oluşturuldu. No: {gid}",ephemeral=True)
+    @group.command(name="liste",description="Açık çalışma gruplarını listele.")
+    async def study_list(interaction:discord.Interaction,konu:str=""):
+        with db_cursor() as (_,cur):
+            if konu.strip(): cur.execute("SELECT g.id,g.name,g.subject,g.owner_id,g.capacity,COUNT(m.user_id) FROM study_groups g LEFT JOIN study_group_members m ON m.group_id=g.id WHERE g.guild_id=%s AND g.status='open' AND LOWER(g.subject) LIKE LOWER(%s) GROUP BY g.id ORDER BY g.created_at DESC LIMIT 15",(interaction.guild_id,f"%{konu.strip()[:60]}%"))
+            else: cur.execute("SELECT g.id,g.name,g.subject,g.owner_id,g.capacity,COUNT(m.user_id) FROM study_groups g LEFT JOIN study_group_members m ON m.group_id=g.id WHERE g.guild_id=%s AND g.status='open' GROUP BY g.id ORDER BY g.created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık çalışma grubu yok.",ephemeral=True)
+        await interaction.response.send_message("Çalışma grupları\n"+"\n".join(f"#{i} **{n}** · {s} · {c}/{cap} · <@{o}>" for i,n,s,o,cap,c in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Kontenjanı olan bir çalışma grubuna katıl.")
+    async def study_join(interaction:discord.Interaction,grup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT capacity,status FROM study_groups WHERE id=%s AND guild_id=%s FOR UPDATE",(grup_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[1]!="open": return await interaction.response.send_message("Açık grup bulunamadı.",ephemeral=True)
+            cur.execute("SELECT COUNT(*) FROM study_group_members WHERE group_id=%s",(grup_id,))
+            if cur.fetchone()[0]>=row[0]: return await interaction.response.send_message("Grup kontenjanı dolu.",ephemeral=True)
+            cur.execute("INSERT INTO study_group_members(group_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(grup_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Gruba katıldın." if changed else "Zaten grup üyesisin.",ephemeral=True)
+    @group.command(name="oturum",description="Üyesi olduğun grup için çalışma oturumu planla.")
+    async def study_session(interaction:discord.Interaction,grup_id:int,konu:str,tarih_saat:str,dakika:app_commands.Range[int,15,240]=45):
+        topic=" ".join(konu.split()).strip()
+        if not topic or len(topic)>120: return await interaction.response.send_message("Konu 1-120 karakter olmalı.",ephemeral=True)
+        try:
+            from datetime import datetime,timezone
+            starts=datetime.fromisoformat(tarih_saat.replace("Z","+00:00"))
+            if starts.tzinfo is None: starts=starts.replace(tzinfo=timezone.utc)
+            starts=starts.astimezone(timezone.utc)
+        except ValueError: return await interaction.response.send_message("Tarih ISO biçiminde olmalı.",ephemeral=True)
+        from datetime import datetime,timezone
+        if starts<=datetime.now(timezone.utc): return await interaction.response.send_message("Gelecekte bir zaman seç.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM study_group_members WHERE group_id=%s AND user_id=%s",(grup_id,interaction.user.id))
+            if not cur.fetchone(): return await interaction.response.send_message("Bu grubun üyesi değilsin.",ephemeral=True)
+            cur.execute("INSERT INTO study_group_sessions(group_id,host_id,topic,starts_at,duration_minutes) VALUES(%s,%s,%s,%s,%s) RETURNING id",(grup_id,interaction.user.id,topic,starts,dakika))
+            sid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Çalışma oturumu kaydedildi. No: {sid} · {starts:%d.%m.%Y %H:%M} UTC",ephemeral=True)
+    @group.command(name="oturumlar",description="Grubun yaklaşan çalışma oturumlarını listele.")
+    async def study_sessions(interaction:discord.Interaction,grup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM study_group_members WHERE group_id=%s AND user_id=%s",(grup_id,interaction.user.id))
+            if not cur.fetchone(): return await interaction.response.send_message("Bu grubun üyesi değilsin.",ephemeral=True)
+            cur.execute("SELECT id,topic,starts_at,duration_minutes FROM study_group_sessions WHERE group_id=%s AND starts_at>NOW() ORDER BY starts_at LIMIT 10",(grup_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Yaklaşan oturum yok.",ephemeral=True)
+        await interaction.response.send_message("Yaklaşan çalışma oturumları (UTC)\n"+"\n".join(f"#{i} {t} · {d:%d.%m.%Y %H:%M} · {m} dk" for i,t,d,m in rows),ephemeral=True)
+    @group.command(name="kapat",description="Kendi çalışma grubunu kapat.")
+    async def study_close(interaction:discord.Interaction,grup_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE study_groups SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(grup_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Çalışma grubu kapatıldı." if changed else "Açık grubun bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_shared_project_board(tree,db_cursor)
+register_member_introductions(tree,db_cursor)
+register_study_groups(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
