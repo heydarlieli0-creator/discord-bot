@@ -14822,6 +14822,54 @@ def register_community_event_reviews(tree,db_cursor):
 register_community_event_reviews(tree,db_cursor)
 
 
+
+# ===== INLINE: daily_quote.py =====
+"""Yönetici tarafından belirlenen günlük topluluk sözü."""
+def register_daily_quote(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS server_daily_quotes(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,creator_id BIGINT NOT NULL,
+                quote VARCHAR(700) NOT NULL,author VARCHAR(100) NOT NULL DEFAULT '',
+                active BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS server_daily_quotes_feed ON server_daily_quotes(guild_id,active,created_at DESC);
+        """)
+    group=app_commands.Group(name="gunun_sozu",description="Sunucu için günlük söz seç ve görüntüle")
+    @group.command(name="ekle",description="Yeni bir günlük söz ekle (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def quote_set(interaction:discord.Interaction,soz:str,yazar:str=""):
+        quote=soz.strip()
+        if not quote or len(quote)>700 or len(yazar)>100: return await interaction.response.send_message("Söz 1-700 karakter, yazar en fazla 100 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE server_daily_quotes SET active=FALSE WHERE guild_id=%s",(interaction.guild_id,))
+            cur.execute("INSERT INTO server_daily_quotes(guild_id,creator_id,quote,author) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,quote,(yazar or "")[:100]))
+            qid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Günün sözü güncellendi. No: {qid}")
+    @group.command(name="goster",description="Sunucunun günün sözünü görüntüle.")
+    async def quote_show(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT quote,author,created_at FROM server_daily_quotes WHERE guild_id=%s AND active=TRUE ORDER BY created_at DESC LIMIT 1",(interaction.guild_id,))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Henüz günün sözü belirlenmemiş.",ephemeral=True)
+        embed=discord.Embed(description=f"“{row[0]}”",color=discord.Color.gold())
+        if row[1]: embed.set_author(name=row[1])
+        embed.set_footer(text=f"Paylaşım tarihi: {row[2]:%d.%m.%Y}")
+        await interaction.response.send_message(embed=embed)
+    @group.command(name="gecmis",description="Önceki günlük sözleri listele.")
+    async def quote_history(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,quote,author,created_at FROM server_daily_quotes WHERE guild_id=%s ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Söz arşivi boş.",ephemeral=True)
+        await interaction.response.send_message("Günlük söz arşivi\n"+"\n".join(f"#{i} “{q[:180]}”"+(f" — {a}" if a else "")+f" · {d:%d.%m.%Y}" for i,q,a,d in rows),ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_daily_quote(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
