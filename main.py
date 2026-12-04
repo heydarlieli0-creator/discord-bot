@@ -12990,6 +12990,202 @@ register_phrasebook(tree,db_cursor)
 register_channel_bookmarks(tree,db_cursor)
 
 
+
+# ===== INLINE: countdown_manager.py =====
+"""Kişisel etkinlik ve hedef geri sayımları."""
+def register_countdown_manager(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_countdowns(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,target_at TIMESTAMPTZ NOT NULL,
+                note VARCHAR(300) NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS personal_countdowns_owner ON personal_countdowns(guild_id,user_id,target_at);
+        """)
+    group=app_commands.Group(name="sayaclarim",description="Önemli tarihler için geri sayım oluştur")
+    @group.command(name="ekle",description="Bir tarih için geri sayım oluştur.")
+    async def countdown_add(interaction:discord.Interaction,baslik:str,tarih_saat:str,not_:str=""):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or len(not_)>300: return await interaction.response.send_message("Başlık 1-120, not en fazla 300 karakter olmalı.",ephemeral=True)
+        try:
+            from datetime import datetime,timezone
+            target=datetime.fromisoformat(tarih_saat.replace("Z","+00:00"))
+            if target.tzinfo is None: target=target.replace(tzinfo=timezone.utc)
+            target=target.astimezone(timezone.utc)
+        except ValueError: return await interaction.response.send_message("Tarih ISO biçiminde olmalı.",ephemeral=True)
+        from datetime import datetime,timezone
+        if target<=datetime.now(timezone.utc): return await interaction.response.send_message("Gelecekte bir tarih seç.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_countdowns WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=50: return await interaction.response.send_message("En fazla 50 geri sayım tutabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_countdowns(guild_id,user_id,title,target_at,note) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,target,(not_ or "")[:300]))
+            cid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Geri sayım oluşturuldu. No: {cid}",ephemeral=True)
+    @group.command(name="liste",description="Geri sayımlarını sırayla göster.")
+    async def countdown_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,target_at,note FROM personal_countdowns WHERE guild_id=%s AND user_id=%s ORDER BY target_at LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Geri sayımın yok.",ephemeral=True)
+        await interaction.response.send_message("Geri sayımların (UTC)\n"+"\n".join(f"#{i} **{t}** · {d:%d.%m.%Y %H:%M}"+(f" · {n}" if n else "") for i,t,d,n in rows),ephemeral=True)
+    @group.command(name="durum",description="Bir geri sayımın kalan süresini göster.")
+    async def countdown_status(interaction:discord.Interaction,sayac_id:int):
+        from datetime import datetime,timezone
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,target_at,note FROM personal_countdowns WHERE id=%s AND guild_id=%s AND user_id=%s",(sayac_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Geri sayım bulunamadı.",ephemeral=True)
+        seconds=int((row[1]-datetime.now(timezone.utc)).total_seconds())
+        if seconds<=0: text_value="Tarih geldi."
+        else:
+            days,rem=divmod(seconds,86400); hours,rem=divmod(rem,3600); minutes=rem//60
+            text_value=f"{days} gün, {hours} saat, {minutes} dakika kaldı."
+        embed=discord.Embed(title=row[0],description=text_value,color=discord.Color.blurple())
+        if row[2]: embed.add_field(name="Not",value=row[2])
+        embed.set_footer(text=f"Hedef zaman (UTC): {row[1]:%d.%m.%Y %H:%M}")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="sil",description="Bir geri sayımı sil.")
+    async def countdown_delete(interaction:discord.Interaction,sayac_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_countdowns WHERE id=%s AND guild_id=%s AND user_id=%s",(sayac_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Geri sayım silindi." if changed else "Geri sayım bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: creative_challenges.py =====
+"""Sunucuda gönüllü yaratıcı ve öğrenme meydan okumaları."""
+def register_creative_challenges(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS creative_challenges(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,creator_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,description VARCHAR(800) NOT NULL,
+                active BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS creative_challenge_entries(
+                id BIGSERIAL PRIMARY KEY,challenge_id BIGINT NOT NULL REFERENCES creative_challenges(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,entry VARCHAR(1200) NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(challenge_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS creative_challenges_feed ON creative_challenges(guild_id,active,created_at DESC);
+        """)
+    group=app_commands.Group(name="meydan_okuma",description="Yaratıcı ve öğrenme odaklı topluluk etkinlikleri")
+    @group.command(name="olustur",description="Yeni bir yaratıcı meydan okuma başlat.")
+    async def challenge_create(interaction:discord.Interaction,baslik:str,aciklama:str):
+        title=" ".join(baslik.split()).strip(); body=aciklama.strip()
+        if not title or len(title)>120 or not body or len(body)>800: return await interaction.response.send_message("Başlık 1-120, açıklama 1-800 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM creative_challenges WHERE guild_id=%s AND creator_id=%s AND active=TRUE",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 aktif meydan okuma oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO creative_challenges(guild_id,creator_id,title,description) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,body))
+            cid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Meydan okuma oluşturuldu. No: {cid}")
+    @group.command(name="liste",description="Aktif meydan okumaları listele.")
+    async def challenge_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.id,c.title,c.creator_id,COUNT(e.id) FROM creative_challenges c LEFT JOIN creative_challenge_entries e ON e.challenge_id=c.id WHERE c.guild_id=%s AND c.active=TRUE GROUP BY c.id ORDER BY c.created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Aktif meydan okuma yok.",ephemeral=True)
+        await interaction.response.send_message("Aktif meydan okumalar\n"+"\n".join(f"#{i} **{t}** · {n} katılım · <@{u}>" for i,t,u,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="detay",description="Meydan okuma açıklamasını ve katılım sayısını göster.")
+    async def challenge_detail(interaction:discord.Interaction,meydan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,description,creator_id,active FROM creative_challenges WHERE id=%s AND guild_id=%s",(meydan_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Meydan okuma bulunamadı.",ephemeral=True)
+            cur.execute("SELECT COUNT(*) FROM creative_challenge_entries WHERE challenge_id=%s",(meydan_id,))
+            count=cur.fetchone()[0]
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.purple())
+        embed.add_field(name="Oluşturan",value=f"<@{row[2]}>"); embed.add_field(name="Durum",value="Aktif" if row[3] else "Kapalı"); embed.add_field(name="Katılım",value=str(count))
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Meydan okumaya kendi yanıtınla katıl.")
+    async def challenge_join(interaction:discord.Interaction,meydan_id:int,yanit:str):
+        body=yanit.strip()
+        if not body or len(body)>1200: return await interaction.response.send_message("Yanıt 1-1200 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT active FROM creative_challenges WHERE id=%s AND guild_id=%s",(meydan_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or not row[0]: return await interaction.response.send_message("Aktif meydan okuma bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO creative_challenge_entries(challenge_id,user_id,entry) VALUES(%s,%s,%s) ON CONFLICT(challenge_id,user_id) DO UPDATE SET entry=EXCLUDED.entry,created_at=NOW()",(meydan_id,interaction.user.id,body))
+        await interaction.response.send_message("Katılımın kaydedildi.",ephemeral=True)
+    @group.command(name="katilimlar",description="Meydan okumaya verilen yanıtları listele.")
+    async def challenge_entries(interaction:discord.Interaction,meydan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT 1 FROM creative_challenges WHERE id=%s AND guild_id=%s",(meydan_id,interaction.guild_id))
+            if not cur.fetchone(): return await interaction.response.send_message("Meydan okuma bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,entry,created_at FROM creative_challenge_entries WHERE challenge_id=%s ORDER BY created_at DESC LIMIT 15",(meydan_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz katılım yok.",ephemeral=True)
+        await interaction.response.send_message("Katılımlar\n"+"\n\n".join(f"<@{u}> · {d:%d.%m.%Y}\n{e[:500]}" for u,e,d in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi meydan okumanı kapat.")
+    async def challenge_close(interaction:discord.Interaction,meydan_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE creative_challenges SET active=FALSE WHERE id=%s AND guild_id=%s AND creator_id=%s AND active=TRUE",(meydan_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Meydan okuma kapatıldı." if changed else "Aktif meydan okuman bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: server_milestones.py =====
+"""Sunucunun üye ve etkinlik kilometre taşlarını elle kaydetme."""
+def register_server_milestones(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS server_milestones(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,creator_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,description VARCHAR(600) NOT NULL DEFAULT '',
+                milestone_day DATE NOT NULL DEFAULT CURRENT_DATE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS server_milestones_guild ON server_milestones(guild_id,milestone_day DESC);
+        """)
+    group=app_commands.Group(name="kilometre_taslari",description="Sunucunun önemli anlarını topluluk arşivine ekle")
+    @group.command(name="ekle",description="Bir topluluk kilometre taşını kaydet (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def milestone_add(interaction:discord.Interaction,baslik:str,tarih:str,aciklama:str=""):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120 or len(aciklama)>600: return await interaction.response.send_message("Başlık 1-120, açıklama en fazla 600 karakter olmalı.",ephemeral=True)
+        try: day=date.fromisoformat(tarih)
+        except ValueError: return await interaction.response.send_message("Tarih YYYY-AA-GG biçiminde olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("INSERT INTO server_milestones(guild_id,creator_id,title,description,milestone_day) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,(aciklama or "")[:600],day))
+            mid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Kilometre taşı kaydedildi. No: {mid}")
+    @group.command(name="liste",description="Sunucunun geçmiş kilometre taşlarını göster.")
+    async def milestone_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,description,milestone_day FROM server_milestones WHERE guild_id=%s ORDER BY milestone_day DESC LIMIT 25",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Henüz kilometre taşı kaydedilmemiş.",ephemeral=True)
+        await interaction.response.send_message("Sunucu kilometre taşları\n"+"\n".join(f"#{i} **{t}** · {d:%d.%m.%Y}"+(f" · {desc[:120]}" if desc else "") for i,t,desc,d in rows))
+    @group.command(name="detay",description="Bir kilometre taşının ayrıntılarını görüntüle.")
+    async def milestone_detail(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,description,milestone_day,creator_id FROM server_milestones WHERE id=%s AND guild_id=%s",(kayit_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Kayıt bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1] or "Açıklama yok.",color=discord.Color.gold())
+        embed.add_field(name="Tarih",value=row[2].strftime("%d.%m.%Y")); embed.add_field(name="Ekleyen",value=f"<@{row[3]}>")
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sil",description="Bir kilometre taşını sil (Sunucuyu Yönet yetkisi).")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def milestone_delete(interaction:discord.Interaction,kayit_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM server_milestones WHERE id=%s AND guild_id=%s",(kayit_id,interaction.guild_id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kayıt silindi." if changed else "Kayıt bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_countdown_manager(tree,db_cursor)
+register_creative_challenges(tree,db_cursor)
+register_server_milestones(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
