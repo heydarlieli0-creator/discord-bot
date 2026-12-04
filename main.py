@@ -12092,6 +12092,237 @@ register_quote_library(tree,db_cursor)
 register_quiz_deck(tree,db_cursor)
 
 
+
+# ===== INLINE: reminder_board.py =====
+"""Kişisel hatırlatıcı kayıtları; otomatik DM gönderimi iddiası olmadan listeleme."""
+def register_reminder_board(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_reminders(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(140) NOT NULL,details VARCHAR(500) NOT NULL DEFAULT '',
+                remind_at TIMESTAMPTZ NOT NULL,status VARCHAR(16) NOT NULL DEFAULT 'bekliyor',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),completed_at TIMESTAMPTZ,
+                CHECK(status IN ('bekliyor','tamamlandi','iptal'))
+            );
+            CREATE INDEX IF NOT EXISTS personal_reminders_due ON personal_reminders(guild_id,user_id,status,remind_at);
+        """)
+    group=app_commands.Group(name="hatirlaticilarim",description="Kişisel hatırlatıcılarını tarih ve saatle kaydet")
+    @group.command(name="ekle",description="Hatırlatıcı kaydet. Saat dilimi UTC olarak yorumlanır.")
+    async def reminder_add(interaction:discord.Interaction,baslik:str,tarih_saat:str,aciklama:str=""):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>140 or len(aciklama)>500: return await interaction.response.send_message("Başlık 1-140, açıklama en fazla 500 karakter olmalı.",ephemeral=True)
+        try:
+            from datetime import datetime, timezone
+            due=datetime.fromisoformat(tarih_saat.replace("Z","+00:00"))
+            if due.tzinfo is None: due=due.replace(tzinfo=timezone.utc)
+            due=due.astimezone(timezone.utc)
+        except ValueError: return await interaction.response.send_message("Tarih ISO biçiminde olmalı: 2026-12-25T18:30:00+03:00",ephemeral=True)
+        from datetime import datetime, timezone
+        if due<=datetime.now(timezone.utc): return await interaction.response.send_message("Gelecekte bir tarih seç.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_reminders WHERE guild_id=%s AND user_id=%s AND status='bekliyor'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=100: return await interaction.response.send_message("En fazla 100 bekleyen hatırlatıcı tutabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_reminders(guild_id,user_id,title,details,remind_at) VALUES(%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,(aciklama or "")[:500],due))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Hatırlatıcı kaydedildi. No: {rid}. Bu özellik şu anda otomatik DM göndermez; tarihini listeden kontrol edebilirsin.",ephemeral=True)
+    @group.command(name="liste",description="Bekleyen hatırlatıcılarını göster.")
+    async def reminder_list(interaction:discord.Interaction,durum:str="bekliyor"):
+        if durum not in {"bekliyor","tamamlandi","iptal","hepsi"}: return await interaction.response.send_message("Geçersiz durum filtresi.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            if durum=="hepsi": cur.execute("SELECT id,title,remind_at,status FROM personal_reminders WHERE guild_id=%s AND user_id=%s ORDER BY remind_at LIMIT 30",(interaction.guild_id,interaction.user.id))
+            else: cur.execute("SELECT id,title,remind_at,status FROM personal_reminders WHERE guild_id=%s AND user_id=%s AND status=%s ORDER BY remind_at LIMIT 30",(interaction.guild_id,interaction.user.id,durum))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Hatırlatıcı bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Hatırlatıcıların (saatler UTC)\n"+"\n".join(f"#{i} **{t}** · {d:%d.%m.%Y %H:%M} UTC · {s}" for i,t,d,s in rows),ephemeral=True)
+    @group.command(name="detay",description="Hatırlatıcı açıklamasını görüntüle.")
+    async def reminder_detail(interaction:discord.Interaction,hatirlatici_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,details,remind_at,status,created_at FROM personal_reminders WHERE id=%s AND guild_id=%s AND user_id=%s",(hatirlatici_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Hatırlatıcı bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1] or "Açıklama yok.",color=discord.Color.orange())
+        embed.add_field(name="Zaman (UTC)",value=row[2].strftime("%d.%m.%Y %H:%M")); embed.add_field(name="Durum",value=row[3])
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="tamamla",description="Hatırlatıcıyı tamamlandı olarak işaretle.")
+    async def reminder_done(interaction:discord.Interaction,hatirlatici_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_reminders SET status='tamamlandi',completed_at=NOW() WHERE id=%s AND guild_id=%s AND user_id=%s AND status='bekliyor'",(hatirlatici_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Hatırlatıcı tamamlandı." if changed else "Bekleyen hatırlatıcı bulunamadı.",ephemeral=True)
+    @group.command(name="iptal",description="Hatırlatıcıyı iptal et.")
+    async def reminder_cancel(interaction:discord.Interaction,hatirlatici_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE personal_reminders SET status='iptal' WHERE id=%s AND guild_id=%s AND user_id=%s AND status='bekliyor'",(hatirlatici_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Hatırlatıcı iptal edildi." if changed else "Bekleyen hatırlatıcı bulunamadı.",ephemeral=True)
+    @group.command(name="sil",description="Hatırlatıcı kaydını tamamen sil.")
+    async def reminder_delete(interaction:discord.Interaction,hatirlatici_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_reminders WHERE id=%s AND guild_id=%s AND user_id=%s",(hatirlatici_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Hatırlatıcı silindi." if changed else "Hatırlatıcı bulunamadı.",ephemeral=True)
+    @group.command(name="gecenler",description="Zamanı geçmiş bekleyen hatırlatıcılarını göster.")
+    async def reminder_overdue(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,remind_at FROM personal_reminders WHERE guild_id=%s AND user_id=%s AND status='bekliyor' AND remind_at<=NOW() ORDER BY remind_at LIMIT 20",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Zamanı geçmiş bekleyen hatırlatıcı yok.",ephemeral=True)
+        await interaction.response.send_message("Kontrol etmen gereken hatırlatıcılar (UTC)\n"+"\n".join(f"#{i} {t} · {d:%d.%m.%Y %H:%M}" for i,t,d in rows),ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: resource_shelf.py =====
+"""Ders, proje ve topluluk kaynakları için kişisel kaynak rafı."""
+def register_resource_shelf(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS personal_resources(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,url VARCHAR(1000) NOT NULL,kind VARCHAR(24) NOT NULL DEFAULT 'diger',
+                subject VARCHAR(60) NOT NULL DEFAULT '',summary VARCHAR(500) NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(kind IN ('video','ders','dokuman','site','podcast','diger'))
+            );
+            CREATE INDEX IF NOT EXISTS personal_resources_owner ON personal_resources(guild_id,user_id,kind,created_at DESC);
+        """)
+    group=app_commands.Group(name="kaynaklarim",description="Faydalı öğrenme ve proje kaynaklarını sakla")
+    @group.command(name="ekle",description="Bir öğrenme kaynağını rafına ekle.")
+    async def resource_add(interaction:discord.Interaction,baslik:str,url:str,tur:str="diger",konu:str="",ozet:str=""):
+        import re
+        title=" ".join(baslik.split()).strip(); target=url.strip()
+        if not title or len(title)>120 or len(target)>1000 or not re.match(r"^https?://",target,re.I): return await interaction.response.send_message("Başlık ve geçerli http/https bağlantısı gerekli.",ephemeral=True)
+        if tur not in {"video","ders","dokuman","site","podcast","diger"} or len(konu)>60 or len(ozet)>500: return await interaction.response.send_message("Tür veya açıklama alanı geçersiz.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM personal_resources WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=200: return await interaction.response.send_message("En fazla 200 kaynak saklayabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO personal_resources(guild_id,user_id,title,url,kind,subject,summary) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,target,tur,(konu or "")[:60],(ozet or "")[:500]))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Kaynak eklendi. No: {rid}",ephemeral=True)
+    @group.command(name="liste",description="Kaynaklarını türe veya konuya göre listele.")
+    async def resource_list(interaction:discord.Interaction,tur:str=""):
+        with db_cursor() as (_,cur):
+            if tur.strip(): cur.execute("SELECT id,title,url,kind,subject FROM personal_resources WHERE guild_id=%s AND user_id=%s AND kind=%s ORDER BY created_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id,tur.strip()[:24]))
+            else: cur.execute("SELECT id,title,url,kind,subject FROM personal_resources WHERE guild_id=%s AND user_id=%s ORDER BY created_at DESC LIMIT 25",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Kaynak bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Kaynak rafın\n"+"\n".join(f"#{i} **{t}** · {k} · {s or 'Konu yok'} · <{u}>" for i,t,u,k,s in rows),ephemeral=True)
+    @group.command(name="detay",description="Kaynak özetini ve bağlantısını görüntüle.")
+    async def resource_detail(interaction:discord.Interaction,kaynak_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,url,kind,subject,summary,created_at FROM personal_resources WHERE id=%s AND guild_id=%s AND user_id=%s",(kaynak_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Kaynak bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],url=row[1],description=row[4] or "Özet yok.",color=discord.Color.blue())
+        embed.add_field(name="Tür",value=row[2]); embed.add_field(name="Konu",value=row[3] or "Belirtilmedi")
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    @group.command(name="ara",description="Kaynak başlığı, konu veya özetinde ara.")
+    async def resource_search(interaction:discord.Interaction,ifade:str):
+        term=ifade.strip()
+        if len(term)<2 or len(term)>80: return await interaction.response.send_message("Arama 2-80 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT id,title,url,kind FROM personal_resources WHERE guild_id=%s AND user_id=%s AND (title ILIKE %s OR subject ILIKE %s OR summary ILIKE %s) ORDER BY created_at DESC LIMIT 15",(interaction.guild_id,interaction.user.id,*([f"%{term}%"]*3)))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Eşleşen kaynak yok.",ephemeral=True)
+        await interaction.response.send_message("Kaynak araması\n"+"\n".join(f"#{i} {t} · {k} · <{u}>" for i,t,u,k in rows),ephemeral=True)
+    @group.command(name="sil",description="Kaynak rafından bir öğeyi sil.")
+    async def resource_delete(interaction:discord.Interaction,kaynak_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM personal_resources WHERE id=%s AND guild_id=%s AND user_id=%s",(kaynak_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Kaynak silindi." if changed else "Kaynak bulunamadı.",ephemeral=True)
+    @group.command(name="istatistik",description="Kaynak rafındaki tür dağılımını göster.")
+    async def resource_stats(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*),COUNT(DISTINCT subject) FILTER(WHERE subject<> '') FROM personal_resources WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            total,subjects=cur.fetchone()
+            cur.execute("SELECT kind,COUNT(*) FROM personal_resources WHERE guild_id=%s AND user_id=%s GROUP BY kind ORDER BY COUNT(*) DESC",(interaction.guild_id,interaction.user.id))
+            rows=cur.fetchall()
+        embed=discord.Embed(title="Kaynak rafı istatistikleri",color=discord.Color.blue())
+        embed.add_field(name="Kaynak",value=str(total)); embed.add_field(name="Konu",value=str(subjects))
+        if rows: embed.add_field(name="Tür dağılımı",value="\n".join(f"{k}: {n}" for k,n in rows),inline=False)
+        await interaction.response.send_message(embed=embed,ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: server_suggestion_board.py =====
+"""Sunucu üyelerinin moderatör olmayan öneri panosu."""
+def register_server_suggestion_board(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_ideas(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,body VARCHAR(1200) NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'beklemede',votes INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(status IN ('beklemede','inceleniyor','kabul','reddedildi','uygulandi'))
+            );
+            CREATE INDEX IF NOT EXISTS community_ideas_feed ON community_ideas(guild_id,status,created_at DESC);
+            CREATE TABLE IF NOT EXISTS community_idea_votes(
+                idea_id BIGINT NOT NULL REFERENCES community_ideas(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,vote SMALLINT NOT NULL CHECK(vote IN (-1,1)),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(idea_id,user_id)
+            );
+        """)
+    group=app_commands.Group(name="topluluk_fikri",description="Sunucu için fikir öner ve oy kullan")
+    @group.command(name="gonder",description="Sunucu için yeni bir fikir öner.")
+    async def idea_submit(interaction:discord.Interaction,baslik:str,aciklama:str):
+        title=" ".join(baslik.split()).strip(); body=aciklama.strip()
+        if not title or len(title)>120 or not body or len(body)>1200: return await interaction.response.send_message("Başlık 1-120, açıklama 1-1200 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_ideas WHERE guild_id=%s AND user_id=%s AND created_at>NOW()-INTERVAL '1 day'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=5: return await interaction.response.send_message("Günde en fazla 5 öneri gönderebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_ideas(guild_id,user_id,title,body) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,body))
+            iid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Önerin panoya eklendi. No: {iid}",ephemeral=True)
+    @group.command(name="liste",description="Sunucu önerilerini ve oy sayılarını göster.")
+    async def idea_feed(interaction:discord.Interaction,durum:str="beklemede"):
+        if durum not in {"beklemede","inceleniyor","kabul","reddedildi","uygulandi","hepsi"}: return await interaction.response.send_message("Geçersiz durum filtresi.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            if durum=="hepsi": cur.execute("SELECT id,title,user_id,status,votes FROM community_ideas WHERE guild_id=%s ORDER BY votes DESC,created_at DESC LIMIT 20",(interaction.guild_id,))
+            else: cur.execute("SELECT id,title,user_id,status,votes FROM community_ideas WHERE guild_id=%s AND status=%s ORDER BY votes DESC,created_at DESC LIMIT 20",(interaction.guild_id,durum))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Bu durumda öneri yok.",ephemeral=True)
+        await interaction.response.send_message("Topluluk önerileri\n"+"\n".join(f"#{i} **{t}** · {s} · {v} oy · <@{u}>" for i,t,u,s,v in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="detay",description="Bir önerinin açıklamasını ve oylarını görüntüle.")
+    async def idea_view(interaction:discord.Interaction,oneri_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,body,user_id,status,votes,created_at FROM community_ideas WHERE id=%s AND guild_id=%s",(oneri_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Öneri bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1],color=discord.Color.blurple())
+        embed.add_field(name="Gönderen",value=f"<@{row[2]}>"); embed.add_field(name="Durum",value=row[3]); embed.add_field(name="Oy",value=str(row[4]))
+        embed.set_footer(text=row[5].strftime("%d.%m.%Y"))
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="oy",description="Bir öneriyi destekle veya karşı oy ver.")
+    async def idea_vote(interaction:discord.Interaction,oneri_id:int,oy:str):
+        if oy not in {"destek","karsi"}: return await interaction.response.send_message("Oy destek veya karsi olmalı.",ephemeral=True)
+        value=1 if oy=="destek" else -1
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status,user_id FROM community_ideas WHERE id=%s AND guild_id=%s",(oneri_id,interaction.guild_id))
+            idea=cur.fetchone()
+            if not idea or idea[0] in {"reddedildi","uygulandi"}: return await interaction.response.send_message("Bu öneri artık oylanamıyor.",ephemeral=True)
+            if idea[1]==interaction.user.id: return await interaction.response.send_message("Kendi önerine oy veremezsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_idea_votes(idea_id,user_id,vote) VALUES(%s,%s,%s) ON CONFLICT(idea_id,user_id) DO UPDATE SET vote=EXCLUDED.vote,created_at=NOW()",(oneri_id,interaction.user.id,value))
+            cur.execute("UPDATE community_ideas SET votes=(SELECT COALESCE(SUM(vote),0) FROM community_idea_votes WHERE idea_id=%s),updated_at=NOW() WHERE id=%s",(oneri_id,oneri_id))
+        await interaction.response.send_message("Oyun kaydedildi.",ephemeral=True)
+    @group.command(name="sil",description="Kendi önerini sil.")
+    async def idea_remove(interaction:discord.Interaction,oneri_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_ideas WHERE id=%s AND guild_id=%s AND user_id=%s",(oneri_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Önerin silindi." if changed else "Öneri bulunamadı veya sana ait değil.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_reminder_board(tree,db_cursor)
+register_resource_shelf(tree,db_cursor)
+register_server_suggestion_board(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
