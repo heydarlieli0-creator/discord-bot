@@ -23,6 +23,7 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/discordbot
+      DB_SSLMODE: disable
       DISABLE_WEB_SERVER: "1"
     steps:
       - uses: actions/checkout@v4
