@@ -13746,6 +13746,208 @@ register_film_club(tree,db_cursor)
 register_volunteer_board(tree,db_cursor)
 
 
+
+# ===== INLINE: reading_challenge.py =====
+"""Topluluk için kitap/okuma hedefi ve ilerleme kayıtları."""
+def register_reading_challenge(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS reading_challenges(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,owner_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,target_pages INTEGER NOT NULL,
+                status VARCHAR(12) NOT NULL DEFAULT 'open',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(target_pages BETWEEN 1 AND 100000),CHECK(status IN ('open','closed'))
+            );
+            CREATE TABLE IF NOT EXISTS reading_challenge_progress(
+                challenge_id BIGINT NOT NULL REFERENCES reading_challenges(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,pages INTEGER NOT NULL DEFAULT 0,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(challenge_id,user_id),CHECK(pages>=0)
+            );
+            CREATE INDEX IF NOT EXISTS reading_challenge_feed ON reading_challenges(guild_id,status,created_at DESC);
+        """)
+    group=app_commands.Group(name="okuma_meydan",description="Sunucu üyeleriyle ortak okuma hedefleri")
+    @group.command(name="olustur",description="Bir okuma hedefi başlat.")
+    async def read_create(interaction:discord.Interaction,baslik:str,hedef_sayfa:app_commands.Range[int,1,100000]):
+        title=" ".join(baslik.split()).strip()
+        if not title or len(title)>120: return await interaction.response.send_message("Başlık 1-120 karakter olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM reading_challenges WHERE guild_id=%s AND owner_id=%s AND status='open'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=3: return await interaction.response.send_message("En fazla 3 açık okuma hedefi oluşturabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO reading_challenges(guild_id,owner_id,title,target_pages) VALUES(%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,hedef_sayfa))
+            cid=cur.fetchone()[0]
+            cur.execute("INSERT INTO reading_challenge_progress(challenge_id,user_id) VALUES(%s,%s)",(cid,interaction.user.id))
+        await interaction.response.send_message(f"Okuma hedefi oluşturuldu. No: {cid}")
+    @group.command(name="liste",description="Açık okuma hedeflerini listele.")
+    async def read_list(interaction:discord.Interaction):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.id,c.title,c.target_pages,c.owner_id,COUNT(p.user_id) FROM reading_challenges c LEFT JOIN reading_challenge_progress p ON p.challenge_id=c.id WHERE c.guild_id=%s AND c.status='open' GROUP BY c.id ORDER BY c.created_at DESC LIMIT 15",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Açık okuma hedefi yok.",ephemeral=True)
+        await interaction.response.send_message("Okuma hedefleri\n"+"\n".join(f"#{i} **{t}** · {pages} sayfa hedefi · {n} katılımcı · <@{o}>" for i,t,pages,o,n in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="katil",description="Açık okuma hedefine katıl.")
+    async def read_join(interaction:discord.Interaction,hedef_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT status FROM reading_challenges WHERE id=%s AND guild_id=%s",(hedef_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row or row[0]!="open": return await interaction.response.send_message("Açık hedef bulunamadı.",ephemeral=True)
+            cur.execute("INSERT INTO reading_challenge_progress(challenge_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(hedef_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Okuma hedefine katıldın." if changed else "Zaten katılımcısın.",ephemeral=True)
+    @group.command(name="ilerleme",description="Okuduğun sayfa miktarını kaydet.")
+    async def read_progress(interaction:discord.Interaction,hedef_id:int,sayfa:app_commands.Range[int,1,10000]):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.target_pages,c.status FROM reading_challenges c JOIN reading_challenge_progress p ON p.challenge_id=c.id WHERE c.id=%s AND c.guild_id=%s AND p.user_id=%s",(hedef_id,interaction.guild_id,interaction.user.id))
+            row=cur.fetchone()
+            if not row or row[1]!="open": return await interaction.response.send_message("Açık hedef üyeliğin bulunamadı.",ephemeral=True)
+            cur.execute("UPDATE reading_challenge_progress SET pages=pages+%s,updated_at=NOW() WHERE challenge_id=%s AND user_id=%s RETURNING pages",(sayfa,hedef_id,interaction.user.id))
+            total=cur.fetchone()[0]
+        await interaction.response.send_message(f"İlerlemen kaydedildi: {total}/{row[0]} sayfa (%{min(100,total/row[0]*100):.0f}).",ephemeral=True)
+    @group.command(name="siralama",description="Okuma hedefindeki katılımcı sıralamasını göster.")
+    async def read_rank(interaction:discord.Interaction,hedef_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT c.title,c.target_pages FROM reading_challenges c WHERE c.id=%s AND c.guild_id=%s",(hedef_id,interaction.guild_id))
+            challenge=cur.fetchone()
+            if not challenge: return await interaction.response.send_message("Hedef bulunamadı.",ephemeral=True)
+            cur.execute("SELECT user_id,pages FROM reading_challenge_progress WHERE challenge_id=%s ORDER BY pages DESC LIMIT 15",(hedef_id,))
+            rows=cur.fetchall()
+        await interaction.response.send_message(f"**{challenge[0]}** — okuma sıralaması\n"+"\n".join(f"{i}. <@{u}> · {p}/{challenge[1]} sayfa" for i,(u,p) in enumerate(rows,1)) if rows else "Henüz ilerleme yok.",allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="kapat",description="Kendi okuma hedefini kapat.")
+    async def read_close(interaction:discord.Interaction,hedef_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("UPDATE reading_challenges SET status='closed' WHERE id=%s AND guild_id=%s AND owner_id=%s AND status='open'",(hedef_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Okuma hedefi kapatıldı." if changed else "Açık hedefin bulunamadı.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: recommendation_board.py =====
+"""Üyelerin oyun, kitap, film ve kaynak önerileri panosu."""
+def register_recommendation_board(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_recommendations(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                category VARCHAR(20) NOT NULL,title VARCHAR(140) NOT NULL,reason VARCHAR(700) NOT NULL DEFAULT '',
+                url VARCHAR(1000) NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(category IN ('kitap','film','dizi','oyun','muzik','kaynak','diger'))
+            );
+            CREATE TABLE IF NOT EXISTS community_recommendation_votes(
+                recommendation_id BIGINT NOT NULL REFERENCES community_recommendations(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(recommendation_id,user_id)
+            );
+            CREATE INDEX IF NOT EXISTS community_recommendation_feed ON community_recommendations(guild_id,category,created_at DESC);
+        """)
+    group=app_commands.Group(name="onerilerim",description="Toplulukla kitap, film, oyun ve kaynak önerileri paylaş")
+    @group.command(name="ekle",description="Yeni bir öneri paylaş.")
+    async def recommendation_add(interaction:discord.Interaction,tur:str,baslik:str,neden:str="",url:str=""):
+        title=" ".join(baslik.split()).strip()
+        if tur not in {"kitap","film","dizi","oyun","muzik","kaynak","diger"} or not title or len(title)>140 or len(neden)>700 or len(url)>1000:
+            return await interaction.response.send_message("Tür veya öneri alanları geçersiz.",ephemeral=True)
+        if url and not url.startswith(("https://","http://")): return await interaction.response.send_message("Bağlantı http/https ile başlamalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_recommendations WHERE guild_id=%s AND user_id=%s AND created_at>NOW()-INTERVAL '1 day'",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=10: return await interaction.response.send_message("Günde en fazla 10 öneri paylaşabilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_recommendations(guild_id,user_id,category,title,reason,url) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,tur,title,(neden or "")[:700],url))
+            rid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Önerin paylaşıldı. No: {rid}")
+    @group.command(name="liste",description="Topluluk önerilerini türe göre listele.")
+    async def recommendation_list(interaction:discord.Interaction,tur:str=""):
+        with db_cursor() as (_,cur):
+            if tur.strip(): cur.execute("SELECT r.id,r.title,r.user_id,r.url,COUNT(v.user_id) FROM community_recommendations r LEFT JOIN community_recommendation_votes v ON v.recommendation_id=r.id WHERE r.guild_id=%s AND r.category=%s GROUP BY r.id ORDER BY COUNT(v.user_id) DESC,r.created_at DESC LIMIT 20",(interaction.guild_id,tur.strip()[:20]))
+            else: cur.execute("SELECT r.id,r.title,r.user_id,r.url,COUNT(v.user_id) FROM community_recommendations r LEFT JOIN community_recommendation_votes v ON v.recommendation_id=r.id WHERE r.guild_id=%s GROUP BY r.id ORDER BY COUNT(v.user_id) DESC,r.created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Öneri bulunamadı.",ephemeral=True)
+        await interaction.response.send_message("Topluluk önerileri\n"+"\n".join(f"#{i} **{t}** · {v} oy · <@{u}>"+(f" · <{url}>" if url else "") for i,t,u,url,v in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="oy",description="Bir öneriye destek oyu ver.")
+    async def recommendation_vote(interaction:discord.Interaction,oneri_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT user_id FROM community_recommendations WHERE id=%s AND guild_id=%s",(oneri_id,interaction.guild_id))
+            row=cur.fetchone()
+            if not row: return await interaction.response.send_message("Öneri bulunamadı.",ephemeral=True)
+            if row[0]==interaction.user.id: return await interaction.response.send_message("Kendi önerine oy veremezsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_recommendation_votes(recommendation_id,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",(oneri_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Oyun kaydedildi." if changed else "Bu öneriye zaten oy verdin.",ephemeral=True)
+    @group.command(name="detay",description="Önerinin açıklamasını ve oy sayısını göster.")
+    async def recommendation_detail(interaction:discord.Interaction,oneri_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT r.category,r.title,r.reason,r.url,r.user_id,COUNT(v.user_id) FROM community_recommendations r LEFT JOIN community_recommendation_votes v ON v.recommendation_id=r.id WHERE r.id=%s AND r.guild_id=%s GROUP BY r.id",(oneri_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Öneri bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[1],description=row[2] or "Açıklama yok.",url=row[3] or None,color=discord.Color.green())
+        embed.add_field(name="Tür",value=row[0]); embed.add_field(name="Paylaşan",value=f"<@{row[4]}>"); embed.add_field(name="Destek oyu",value=str(row[5]))
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sil",description="Kendi önerini kaldır.")
+    async def recommendation_delete(interaction:discord.Interaction,oneri_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_recommendations WHERE id=%s AND guild_id=%s AND user_id=%s",(oneri_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Öneri silindi." if changed else "Öneri bulunamadı veya sana ait değil.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+# ===== INLINE: community_gallery.py =====
+"""Topluluk görsel ve çalışma bağlantıları galerisi."""
+def register_community_gallery(tree,db_cursor):
+    with db_cursor() as (_,cur):
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS community_gallery_items(
+                id BIGSERIAL PRIMARY KEY,guild_id BIGINT NOT NULL,user_id BIGINT NOT NULL,
+                title VARCHAR(120) NOT NULL,description VARCHAR(500) NOT NULL DEFAULT '',
+                media_url VARCHAR(1000) NOT NULL,kind VARCHAR(16) NOT NULL DEFAULT 'image',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK(kind IN ('image','video','project'))
+            );
+            CREATE INDEX IF NOT EXISTS community_gallery_feed ON community_gallery_items(guild_id,kind,created_at DESC);
+        """)
+    group=app_commands.Group(name="galeri",description="Toplulukla görsel ve proje bağlantıları paylaş")
+    @group.command(name="ekle",description="Galeriye bir görsel veya proje bağlantısı ekle.")
+    async def gallery_add(interaction:discord.Interaction,baslik:str,url:str,tur:str="image",aciklama:str=""):
+        import re
+        title=" ".join(baslik.split()).strip(); target=url.strip()
+        if not title or len(title)>120 or len(target)>1000 or not re.match(r"^https?://",target,re.I) or len(aciklama)>500: return await interaction.response.send_message("Başlık, bağlantı veya açıklama geçersiz.",ephemeral=True)
+        if tur not in {"image","video","project"}: return await interaction.response.send_message("Tür image, video veya project olmalı.",ephemeral=True)
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT COUNT(*) FROM community_gallery_items WHERE guild_id=%s AND user_id=%s",(interaction.guild_id,interaction.user.id))
+            if cur.fetchone()[0]>=40: return await interaction.response.send_message("En fazla 40 galeri öğesi ekleyebilirsin.",ephemeral=True)
+            cur.execute("INSERT INTO community_gallery_items(guild_id,user_id,title,description,media_url,kind) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(interaction.guild_id,interaction.user.id,title,(aciklama or "")[:500],target,tur))
+            gid=cur.fetchone()[0]
+        await interaction.response.send_message(f"Galeri öğesi eklendi. No: {gid}")
+    @group.command(name="liste",description="Sunucu galerisini türüne göre göster.")
+    async def gallery_list(interaction:discord.Interaction,tur:str=""):
+        with db_cursor() as (_,cur):
+            if tur.strip(): cur.execute("SELECT id,title,user_id,media_url,kind FROM community_gallery_items WHERE guild_id=%s AND kind=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,tur.strip()[:16]))
+            else: cur.execute("SELECT id,title,user_id,media_url,kind FROM community_gallery_items WHERE guild_id=%s ORDER BY created_at DESC LIMIT 20",(interaction.guild_id,))
+            rows=cur.fetchall()
+        if not rows: return await interaction.response.send_message("Galeride öğe yok.",ephemeral=True)
+        await interaction.response.send_message("Topluluk galerisi\n"+"\n".join(f"#{i} **{t}** · {k} · <@{u}> · <{url}>" for i,t,u,url,k in rows),allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="detay",description="Galeri öğesinin açıklamasını görüntüle.")
+    async def gallery_detail(interaction:discord.Interaction,oge_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("SELECT title,description,media_url,kind,user_id FROM community_gallery_items WHERE id=%s AND guild_id=%s",(oge_id,interaction.guild_id))
+            row=cur.fetchone()
+        if not row: return await interaction.response.send_message("Galeri öğesi bulunamadı.",ephemeral=True)
+        embed=discord.Embed(title=row[0],description=row[1] or "Açıklama yok.",url=row[2],color=discord.Color.purple())
+        embed.add_field(name="Tür",value=row[3]); embed.add_field(name="Paylaşan",value=f"<@{row[4]}>")
+        await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+    @group.command(name="sil",description="Kendi galeri öğeni kaldır.")
+    async def gallery_delete(interaction:discord.Interaction,oge_id:int):
+        with db_cursor() as (_,cur):
+            cur.execute("DELETE FROM community_gallery_items WHERE id=%s AND guild_id=%s AND user_id=%s",(oge_id,interaction.guild_id,interaction.user.id))
+            changed=cur.rowcount
+        await interaction.response.send_message("Galeri öğesi kaldırıldı." if changed else "Öğe bulunamadı veya sana ait değil.",ephemeral=True)
+    tree.add_command(group)
+    return True
+
+
+register_reading_challenge(tree,db_cursor)
+register_recommendation_board(tree,db_cursor)
+register_community_gallery(tree,db_cursor)
+
+
 # ===== INLINE: welcome_system.py =====
 """Configurable welcome and farewell announcements."""
 import discord
