@@ -1,3 +1,5 @@
+# Consolidation check: audit/full-bot-check main.py lines are already represented in this file.
+# feature/non-moderation-10k Python feature modules are embedded in the INLINE sections below.
 # SINGLE-FILE BUILD: feature modules from the non-moderation branch are embedded below.
 # Runtime feature code is kept in this main.py; no feature-module imports are required.
 from __future__ import annotations
