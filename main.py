@@ -30976,6 +30976,61 @@ def community_date_label_002(value):
         return "Tarih bilinmiyor"
 
 
+
+# ===== SUNUCU GENEL BAKIŞI (moderasyon dışı) =====
+def _register_server_overview_command():
+    """Mevcut istatistik grubuna sunucu özeti alt komutunu ekler."""
+    stats_root = tree.get_command("istatistik")
+    if not isinstance(stats_root, app_commands.Group):
+        print("[SERVER OVERVIEW] istatistik grubu bulunamadı; komut eklenmedi.")
+        return False
+    if stats_root.get_command("sunucu_ozet") is not None:
+        return False
+
+    @stats_root.command(
+        name="sunucu_ozet",
+        description="Sunucunun üye, kanal ve topluluk bilgilerini özetler."
+    )
+    @app_commands.guild_only()
+    async def server_overview(interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None:
+            return await interaction.response.send_message(
+                "Bu komut yalnızca sunucularda kullanılabilir.",
+                ephemeral=True
+            )
+
+        text_channels = sum(1 for channel in guild.channels if isinstance(channel, discord.TextChannel))
+        voice_channels = sum(1 for channel in guild.channels if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)))
+        categories = sum(1 for channel in guild.channels if isinstance(channel, discord.CategoryChannel))
+        embed = discord.Embed(
+            title=f"📊 {guild.name} · Sunucu Özeti",
+            color=discord.Color.blurple(),
+            timestamp=discord.utils.utcnow()
+        )
+        embed.add_field(name="Üye sayısı", value=f"{guild.member_count or 0:,}".replace(",", "."), inline=True)
+        embed.add_field(name="Rol sayısı", value=str(max(0, len(guild.roles) - 1)), inline=True)
+        embed.add_field(name="Emoji sayısı", value=str(len(guild.emojis)), inline=True)
+        embed.add_field(name="Metin kanalı", value=str(text_channels), inline=True)
+        embed.add_field(name="Ses kanalı", value=str(voice_channels), inline=True)
+        embed.add_field(name="Kategori", value=str(categories), inline=True)
+        embed.add_field(name="Takviye seviyesi", value=str(guild.premium_tier), inline=True)
+        embed.add_field(name="Takviye sayısı", value=str(guild.premium_subscription_count or 0), inline=True)
+        embed.add_field(
+            name="Kuruluş tarihi",
+            value=discord.utils.format_dt(guild.created_at, style="D"),
+            inline=True
+        )
+        if guild.icon:
+            embed.set_thumbnail(url=guild.icon.url)
+        embed.set_footer(text=f"Sunucu ID: {guild.id}")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    return True
+
+
+_server_overview_command_registered = _register_server_overview_command()
+
 keep_alive()
 
 if __name__ == "__main__":
