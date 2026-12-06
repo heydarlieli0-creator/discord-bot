@@ -1662,57 +1662,75 @@ async def sesiralama(interaction: discord.Interaction):
 
 @tree.command(name="sıralama", description="Seviye sıralama tablosunu gösterir (ilk 10 kişi).")
 async def siralama(interaction: discord.Interaction):
-   # Defer işlemi de try içinde olmalı; aksi halde global handler yalnızca
-   # genel hata mesajı gönderir ve asıl traceback kaybolur.
    try:
        if interaction.guild_id is None:
-           message = "Bu komut yalnızca bir sunucuda kullanılabilir."
+           msg = "Bu komut yalnızca bir sunucuda kullanılabilir."
            if interaction.response.is_done():
-               await interaction.followup.send(message, ephemeral=True)
+               await interaction.followup.send(msg, ephemeral=True)
            else:
-               await interaction.response.send_message(message, ephemeral=True)
+               await interaction.response.send_message(msg, ephemeral=True)
            return
 
        if not interaction.response.is_done():
            await interaction.response.defer(thinking=True)
 
-       seviye_verileri = await asyncio.to_thread(
+       # Veritabanı sorgusunu event loop dışında çalıştır.
+       records = await asyncio.to_thread(
            tum_seviye_verilerini_al, int(interaction.guild_id)
        )
-       if not seviye_verileri:
-           await interaction.followup.send("Henüz kimse XP kazanmamış.")
+       if not records:
+           await interaction.followup.send("Henüz bu sunucuda XP kaydı bulunmuyor.")
            return
 
-       siralanmis = sorted(
-           seviye_verileri.items(),
-           key=lambda item: toplam_xp_hesapla(item[1]),
-           reverse=True,
-       )[:10]
+       # DB sürümleri/legacy kayıtları sayısal türlerde farklı döndürebilir.
+       def _rank_values(row):
+           level = max(1, int(row.get("seviye") or 1))
+           xp = max(0, int(row.get("xp") or 0))
+           next_xp = max(1, int(row.get("sonraki_seviye_xp") or 300))
+           messages = max(0, int(row.get("mesaj_sayisi") or 0))
+           total = 300 * (level - 1) * level // 2 + xp
+           return total, level, xp, next_xp, messages
 
-       madalyalar = ["🥇", "🥈", "🥉"]
-       satirlar = []
-       for i, (uid, veri) in enumerate(siralanmis):
-           sira_simge = madalyalar[i] if i < 3 else f"**{i + 1}.**"
-           satirlar.append(
-               f"{sira_simge} <@{uid}> - Seviye **{int(veri['seviye'])}** "
-               f"({int(veri['xp'])}/{int(veri['sonraki_seviye_xp'])} XP, "
-               f"{int(veri['mesaj_sayisi'])} mesaj)"
+       normalized = []
+       for user_id, row in records.items():
+           try:
+               values = _rank_values(row)
+               normalized.append((int(user_id), values))
+           except (TypeError, ValueError, AttributeError) as row_error:
+               print(f"[SIRALAMA] Geçersiz kayıt atlandı user_id={user_id!r}: {row_error}")
+
+       normalized.sort(key=lambda item: item[1][0], reverse=True)
+       normalized = normalized[:10]
+       if not normalized:
+           await interaction.followup.send("Sıralanabilecek geçerli XP kaydı bulunamadı.")
+           return
+
+       medals = ["🥇", "🥈", "🥉"]
+       lines = []
+       for index, (user_id, values) in enumerate(normalized):
+           _, level, xp, next_xp, messages = values
+           rank = medals[index] if index < 3 else f"**{index + 1}.**"
+           lines.append(
+               f"{rank} <@{user_id}> — Seviye **{level}** "
+               f"({xp}/{next_xp} XP, {messages} mesaj)"
            )
 
-       metin = "🏆 **SIRALAMA TABLOSU** 🏆\\n\\n" + "\\n".join(satirlar)
-       await interaction.followup.send(metin)
-   except Exception as e:
+       await interaction.followup.send(
+           "🏆 **SIRALAMA TABLOSU** 🏆\n\n" + "\n".join(lines),
+           allowed_mentions=discord.AllowedMentions.none(),
+       )
+   except Exception as error:
        import traceback
-       print(f"/sıralama kritik hata: {type(e).__name__}: {e}")
+       print(f"[SIRALAMA KOMUTU] {type(error).__name__}: {error}")
        traceback.print_exc()
-       message = "Sıralama yüklenemedi. Hata ayrıntısı Render loglarına kaydedildi."
        try:
+           message = "Sıralama yüklenemedi. Hata ayrıntısı Render loglarına kaydedildi."
            if interaction.response.is_done():
                await interaction.followup.send(message, ephemeral=True)
            else:
                await interaction.response.send_message(message, ephemeral=True)
        except Exception:
-           print("/sıralama: hata yanıtı Discord'a gönderilemedi.")
+           traceback.print_exc()
 
 
 @tree.command(name="tkm", description="Bot ile Taş, Kağıt, Makas oynarsın.")
