@@ -1662,15 +1662,26 @@ async def sesiralama(interaction: discord.Interaction):
 
 @tree.command(name="sıralama", description="Seviye sıralama tablosunu gösterir (ilk 10 kişi).")
 async def siralama(interaction: discord.Interaction):
-   await interaction.response.defer()
+   # Defer işlemi de try içinde olmalı; aksi halde global handler yalnızca
+   # genel hata mesajı gönderir ve asıl traceback kaybolur.
    try:
        if interaction.guild_id is None:
-           await interaction.followup.send("Bu komut yalnızca bir sunucuda kullanılabilir.")
+           message = "Bu komut yalnızca bir sunucuda kullanılabilir."
+           if interaction.response.is_done():
+               await interaction.followup.send(message, ephemeral=True)
+           else:
+               await interaction.response.send_message(message, ephemeral=True)
            return
-       seviye_verileri = await asyncio.to_thread(tum_seviye_verilerini_al, interaction.guild_id)
+
+       if not interaction.response.is_done():
+           await interaction.response.defer(thinking=True)
+
+       seviye_verileri = await asyncio.to_thread(
+           tum_seviye_verilerini_al, int(interaction.guild_id)
+       )
        if not seviye_verileri:
            await interaction.followup.send("Henüz kimse XP kazanmamış.")
-           return 
+           return
 
        siralanmis = sorted(
            seviye_verileri.items(),
@@ -1683,15 +1694,25 @@ async def siralama(interaction: discord.Interaction):
        for i, (uid, veri) in enumerate(siralanmis):
            sira_simge = madalyalar[i] if i < 3 else f"**{i + 1}.**"
            satirlar.append(
-               f"{sira_simge} <@{uid}> - Seviye **{veri['seviye']}** "
-               f"({veri['xp']}/{veri['sonraki_seviye_xp']} XP, {veri['mesaj_sayisi']} mesaj)"
+               f"{sira_simge} <@{uid}> - Seviye **{int(veri['seviye'])}** "
+               f"({int(veri['xp'])}/{int(veri['sonraki_seviye_xp'])} XP, "
+               f"{int(veri['mesaj_sayisi'])} mesaj)"
            )
 
-       metin = "🏆 **SIRALAMA TABLOSU** 🏆\n\n" + "\n".join(satirlar)
+       metin = "🏆 **SIRALAMA TABLOSU** 🏆\\n\\n" + "\\n".join(satirlar)
        await interaction.followup.send(metin)
    except Exception as e:
-       print(f"/sıralama hatası: {e}")
-       await interaction.followup.send("Bir hata oluştu.")
+       import traceback
+       print(f"/sıralama kritik hata: {type(e).__name__}: {e}")
+       traceback.print_exc()
+       message = "Sıralama yüklenemedi. Hata ayrıntısı Render loglarına kaydedildi."
+       try:
+           if interaction.response.is_done():
+               await interaction.followup.send(message, ephemeral=True)
+           else:
+               await interaction.response.send_message(message, ephemeral=True)
+       except Exception:
+           print("/sıralama: hata yanıtı Discord'a gönderilemedi.")
 
 
 @tree.command(name="tkm", description="Bot ile Taş, Kağıt, Makas oynarsın.")
