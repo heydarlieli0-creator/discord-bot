@@ -1,4 +1,4 @@
-name: Full bot static audit
+name: Swenaxin modular audit
 
 on:
   push:
@@ -24,122 +24,63 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/discordbot
       DB_SSLMODE: disable
-      DISABLE_WEB_SERVER: "1"
+      DISCORD_TOKEN: audit-placeholder-token
+      GROQ_API_KEY: audit-placeholder-groq-key
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.12"
       - name: Install runtime dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Compile the complete bot
-        run: python -m py_compile main.py
-      - name: Verify runtime imports
+      - name: Compile all Python modules
+        run: python -m compileall -q main.py swenax
+      - name: Import all extensions and inspect commands
         run: |
           python - <<'PY'
-          import discord, flask, psycopg2
-          from groq import Groq
-          from PIL import Image
-          print("discord.py", discord.__version__)
-          print("Flask", flask.__version__ if hasattr(flask, "__version__") else "installed")
-          print("psycopg2", psycopg2.__version__)
-          print("Groq and Pillow imports OK")
-          print("discord.Client.listen:", hasattr(discord.Client, "listen"))
-          print("discord.Client.add_listener:", hasattr(discord.Client, "add_listener"))
+          import asyncio
+          from swenax.config import Settings
+          from swenax.bot import SwenaxBot
+
+          async def audit():
+              settings = Settings.from_env()
+              bot = SwenaxBot(settings)
+              for extension in (
+                  "swenax.cogs.core", "swenax.cogs.progression",
+                  "swenax.cogs.voice", "swenax.cogs.economy",
+                  "swenax.cogs.games", "swenax.cogs.ai",
+                  "swenax.cogs.community",
+              ):
+                  await bot.load_extension(extension)
+              commands = bot.tree.get_commands()
+              names = [command.name for command in commands]
+              assert len(names) == len(set(names)), f"Duplicate command names: {names}"
+              assert {"ping", "sunucu", "avatar", "seviye", "sıralama",
+                      "ses", "sesıralama", "bakiye", "gunluk", "gonder",
+                      "parasıralama", "yazitura", "tas_kagit_makas",
+                      "sayi_tahmin", "anket", "ask"}.issubset(set(names))
+              print(f"Imported {len(commands)} application commands.")
+              print("Commands:", ", ".join(sorted(names)))
+              await bot.close()
+
+          asyncio.run(audit())
           PY
-      - name: Import bot and register every command against PostgreSQL
+      - name: Verify database schema and transaction layer
         run: |
           python - <<'PY'
-          import main
-          commands = main.tree.get_commands()
-          names = [command.name for command in commands]
-          assert len(names) == len(set(names)), "Duplicate top-level commands registered"
-          assert len(commands) <= 100, f"Discord global command limit exceeded: {len(commands)}"
-          assert main.tree.get_command("anket") is not None
-          assert main.tree.get_command("anketler") is not None
-          print(f"Import OK; registered {len(commands)} top-level commands/groups.")
-          PY
-      - name: Verify Client listener compatibility
-        run: |
-          grep -q 'def _client_listen' main.py
-          ! grep -Eq '@client\\.listen\\(|client\\.add_listener\\(' main.py
-      - name: Audit slash-command names
-        run: |
-          python - <<'PY'
-          import ast
-          from collections import defaultdict
-
-          source = open("main.py", encoding="utf-8").read()
-          tree = ast.parse(source, filename="main.py")
-          root_names = []
-          group_names = []
-          subcommands = defaultdict(list)
-
-          def literal_name(call):
-              for kw in call.keywords:
-                  if kw.arg == "name" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                      return kw.value.value
-              return None
-
-          for node in ast.walk(tree):
-              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                  for dec in node.decorator_list:
-                      if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute):
-                          if isinstance(dec.func.value, ast.Name) and dec.func.value.id == "tree" and dec.func.attr == "command":
-                              name = literal_name(dec)
-                              if name: root_names.append((name, node.lineno))
-              if isinstance(node, (ast.Assign, ast.AnnAssign)):
-                  value = node.value
-                  targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                  if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "Group":
-                      name = literal_name(value)
-                      if name: group_names.append((name, node.lineno))
-
-          def inspect_register(fn):
-              aliases = {}
-              for stmt in fn.body:
-                  if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
-                      value = stmt.value
-                      targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-                      group_name = None
-                      if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "Group":
-                          group_name = literal_name(value)
-                      elif isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "get_command" and value.args and isinstance(value.args[0], ast.Constant):
-                          group_name = value.args[0].value
-                      if group_name:
-                          for target in targets:
-                              if isinstance(target, ast.Name): aliases[target.id] = group_name
-                  elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                      for dec in stmt.decorator_list:
-                          if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.func.attr == "command" and isinstance(dec.func.value, ast.Name):
-                              alias = dec.func.value.id
-                              name = literal_name(dec)
-                              if name and alias in aliases:
-                                  subcommands[aliases[alias]].append((name, stmt.lineno))
-              for child in fn.body:
-                  if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("register_"):
-                      inspect_register(child)
-
-          for node in tree.body:
-              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("register_"):
-                  inspect_register(node)
-
-          def duplicates(items):
-              grouped = defaultdict(list)
-              for name, line in items: grouped[name].append(line)
-              return {name: lines for name, lines in grouped.items() if len(lines) > 1}
-
-          root_dups = duplicates(root_names)
-          group_dups = duplicates(group_names)
-          sub_dups = {group: duplicates(items) for group, items in subcommands.items()}
-          sub_dups = {group: names for group, names in sub_dups.items() if names}
-          print(f"Root commands: {len(root_names)}; groups: {len(group_names)}; subcommands: {sum(map(len, subcommands.values()))}")
-          if root_dups or group_dups or sub_dups:
-              print("Duplicate root commands:", root_dups)
-              print("Duplicate groups:", group_dups)
-              print("Duplicate subcommands:", sub_dups)
-              raise SystemExit("Slash-command collisions found")
-          print("No duplicate slash-command registrations found.")
+          from swenax.config import Settings
+          from swenax.database import Database
+          settings = Settings.from_env()
+          db = Database(settings.database_url, settings.db_min_conn,
+                        settings.db_max_conn, settings.db_sslmode)
+          db.open()
+          assert db.health()
+          with db.cursor() as cur:
+              cur.execute("SELECT to_regclass('public.swenax_members'), to_regclass('public.swenax_voice_totals'), to_regclass('public.swenax_wallets')")
+              row = cur.fetchone()
+              assert all(row.values()), row
+          db.close()
+          print("PostgreSQL migrations and health check passed.")
           PY
