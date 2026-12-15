@@ -1,0 +1,1 @@
+"""Swenaxin modular Discord bot."""
