@@ -38,7 +38,7 @@ class Voice(commands.Cog):
         hours,rem=divmod(seconds,3600); minutes=rem//60
         e=discord.Embed(title=f"{member.display_name} • Ses istatistikleri",color=discord.Color.blurple()); e.set_thumbnail(url=member.display_avatar.url); e.add_field(name="Toplam ses süresi",value=f"{hours} saat {minutes} dakika")
         await it.response.send_message(embed=e)
-    @app_commands.command(name="sesiralama",description="En çok ses süresi olan üyeleri gösterir.")
+    @app_commands.command(name="sesıralama",description="En çok ses süresi olan üyeleri gösterir.")
     async def voice_rank(self,it:discord.Interaction):
         if it.guild_id is None: return await it.response.send_message("Bu komut sunucuda kullanılabilir.",ephemeral=True)
         await it.response.defer()
