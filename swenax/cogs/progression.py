@@ -32,7 +32,7 @@ class Progression(commands.Cog):
         row=await asyncio.to_thread(read)
         if not row: return await it.response.send_message("Henüz XP kaydın yok. Mesaj yazarak başlayabilirsin.")
         e=discord.Embed(title=f"{member.display_name} • Seviye",color=discord.Color.blurple()); e.set_thumbnail(url=member.display_avatar.url); e.add_field(name="Seviye",value=str(row["level"])); e.add_field(name="XP",value=f'{row["xp"]}/{xp_for_level(row["level"])}'); e.add_field(name="Mesaj",value=f'{row["messages"]:,}'); await it.response.send_message(embed=e)
-    @app_commands.command(name="sıralama",description="Sunucunun ilk 10 seviye üyesini gösterir.")
+    @app_commands.command(name="siralama",description="Sunucunun ilk 10 seviye üyesini gösterir.")
     async def leaderboard(self,it:discord.Interaction):
         if it.guild_id is None: return await it.response.send_message("Bu komut sunucuda kullanılabilir.",ephemeral=True)
         await it.response.defer()
