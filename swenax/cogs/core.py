@@ -30,13 +30,8 @@ class Core(commands.Cog):
             inline=False,
         )
         embed.add_field(
-            name="Ekonomi",
-            value="`/bakiye` `/gunluk` `/gonder` `/parasıralama`",
-            inline=False,
-        )
-        embed.add_field(
-            name="Oyunlar & Topluluk",
-            value="`/yazitura` `/tas_kagit_makas` `/sayi_tahmin` `/anket`",
+            name="Topluluk & Çekiliş",
+            value="`/anket` `/cekilis` `/cekilisbitir` `/cekilisler`",
             inline=False,
         )
         embed.add_field(

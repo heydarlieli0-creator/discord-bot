@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from swenax.bot import EXTENSIONS, SwenaxBot
+from swenax.cogs.giveaway import format_duration
 from swenax.cogs.progression import xp_for_level
 from swenax.config import Settings
 from swenax.database import SCHEMA_STATEMENTS
@@ -63,11 +64,16 @@ class ConfigTests(unittest.TestCase):
                 Settings.from_env()
 
 
-class ProgressionTests(unittest.TestCase):
+class HelperTests(unittest.TestCase):
     def test_xp_curve_is_positive_and_increasing(self) -> None:
         self.assertEqual(xp_for_level(1), 100)
         self.assertEqual(xp_for_level(2), 150)
         self.assertLess(xp_for_level(3), xp_for_level(4))
+
+    def test_giveaway_duration_formatting(self) -> None:
+        self.assertEqual(format_duration(0), "0 dakika")
+        self.assertEqual(format_duration(3600), "1 saat")
+        self.assertEqual(format_duration(90060), "1 gün 1 saat 1 dakika")
 
 
 class ArchitectureAndCommandTests(unittest.TestCase):
@@ -76,16 +82,20 @@ class ArchitectureAndCommandTests(unittest.TestCase):
         main_lines = (REPO_ROOT / "main.py").read_text(encoding="utf-8").splitlines()
         self.assertLess(len(main_lines), 500)
 
-    def test_schema_includes_ranking_indexes(self) -> None:
+    def test_schema_includes_active_tables_and_indexes(self) -> None:
         joined = "\n".join(SCHEMA_STATEMENTS)
-        for index_name in (
+        for name in (
+            "swenax_members",
             "swenax_members_rank_idx",
+            "swenax_voice_totals",
             "swenax_voice_totals_rank_idx",
-            "swenax_wallets_rank_idx",
+            "swenax_giveaways",
+            "swenax_giveaways_active_idx",
+            "swenax_giveaway_entries",
         ):
-            self.assertIn(index_name, joined)
+            self.assertIn(name, joined)
 
-    def test_all_extensions_load_without_duplicate_commands(self) -> None:
+    def test_all_extensions_load_without_duplicate_or_removed_commands(self) -> None:
         env = {
             "DISCORD_TOKEN": "audit-placeholder-token",
             "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/discordbot",
@@ -114,6 +124,13 @@ class ArchitectureAndCommandTests(unittest.TestCase):
             "siralama",
             "ses",
             "sesıralama",
+            "anket",
+            "cekilis",
+            "cekilisbitir",
+            "cekilisler",
+            "ask",
+        }
+        removed = {
             "bakiye",
             "gunluk",
             "gonder",
@@ -121,10 +138,9 @@ class ArchitectureAndCommandTests(unittest.TestCase):
             "yazitura",
             "tas_kagit_makas",
             "sayi_tahmin",
-            "anket",
-            "ask",
         }
-        self.assertTrue(expected.issubset(set(names)), f"Missing: {expected - set(names)}")
+        self.assertEqual(set(names), expected)
+        self.assertFalse(removed & set(names))
         self.assertLessEqual(len(names), 100)
 
 

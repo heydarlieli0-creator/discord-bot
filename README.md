@@ -14,8 +14,7 @@ swenax/
     core.py                # /help, /ping, /sunucu, /avatar
     progression.py         # XP / seviye sistemi, /seviye, /siralama
     voice.py               # Ses süresi takibi, /ses, /sesıralama
-    economy.py             # Cüzdan ve transferler, /bakiye, /gunluk, /gonder, /parasıralama
-    games.py               # /yazitura, /tas_kagit_makas, /sayi_tahmin
+    giveaway.py            # Çekiliş sistemi, /cekilis, /cekilisbitir, /cekilisler
     community.py           # /anket
     ai.py                  # Google Gemini asistanı (/ask)
 tests/

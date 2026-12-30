@@ -36,15 +36,27 @@ SCHEMA_STATEMENTS = (
     """,
     "CREATE INDEX IF NOT EXISTS swenax_voice_totals_rank_idx ON swenax_voice_totals (guild_id, total_seconds DESC)",
     """
-    CREATE TABLE IF NOT EXISTS swenax_wallets (
+    CREATE TABLE IF NOT EXISTS swenax_giveaways (
+        message_id BIGINT PRIMARY KEY,
         guild_id BIGINT NOT NULL,
-        user_id BIGINT NOT NULL,
-        balance BIGINT NOT NULL DEFAULT 0 CHECK (balance >= 0),
-        daily_claimed_at TIMESTAMPTZ,
-        PRIMARY KEY (guild_id, user_id)
+        channel_id BIGINT NOT NULL,
+        host_id BIGINT NOT NULL,
+        prize TEXT NOT NULL,
+        winner_count INTEGER NOT NULL CHECK (winner_count >= 1),
+        ends_at TIMESTAMPTZ NOT NULL,
+        ended BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
-    "CREATE INDEX IF NOT EXISTS swenax_wallets_rank_idx ON swenax_wallets (guild_id, balance DESC)",
+    "CREATE INDEX IF NOT EXISTS swenax_giveaways_active_idx ON swenax_giveaways (ended, ends_at)",
+    """
+    CREATE TABLE IF NOT EXISTS swenax_giveaway_entries (
+        message_id BIGINT NOT NULL REFERENCES swenax_giveaways (message_id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL,
+        joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (message_id, user_id)
+    )
+    """,
 )
 
 

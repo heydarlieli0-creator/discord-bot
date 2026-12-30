@@ -59,12 +59,15 @@ jobs:
               expected = {
                   "help", "ping", "sunucu", "avatar",
                   "seviye", "siralama", "ses", "sesıralama",
+                  "anket", "cekilis", "cekilisbitir", "cekilisler",
+                  "ask",
+              }
+              removed = {
                   "bakiye", "gunluk", "gonder", "parasıralama",
                   "yazitura", "tas_kagit_makas", "sayi_tahmin",
-                  "anket", "ask",
               }
-              missing = expected - set(names)
-              assert not missing, f"Missing commands: {sorted(missing)}"
+              assert not (expected - set(names)), f"Missing commands: {sorted(expected - set(names))}"
+              assert not (removed & set(names)), f"Removed commands still present: {sorted(removed & set(names))}"
               assert len(commands) <= 100, f"Too many global slash commands: {len(commands)}"
               print(f"Imported {len(commands)} application commands.")
               print("Commands:", ", ".join(sorted(names)))
@@ -93,10 +96,11 @@ jobs:
                   SELECT
                       to_regclass('public.swenax_members') AS members,
                       to_regclass('public.swenax_voice_totals') AS voice_totals,
-                      to_regclass('public.swenax_wallets') AS wallets,
+                      to_regclass('public.swenax_giveaways') AS giveaways,
+                      to_regclass('public.swenax_giveaway_entries') AS giveaway_entries,
                       to_regclass('public.swenax_members_rank_idx') AS members_idx,
                       to_regclass('public.swenax_voice_totals_rank_idx') AS voice_idx,
-                      to_regclass('public.swenax_wallets_rank_idx') AS wallets_idx
+                      to_regclass('public.swenax_giveaways_active_idx') AS giveaways_idx
                   """
               )
               row = cur.fetchone()

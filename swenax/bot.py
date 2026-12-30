@@ -16,8 +16,7 @@ EXTENSIONS: tuple[str, ...] = (
     "swenax.cogs.core",
     "swenax.cogs.progression",
     "swenax.cogs.voice",
-    "swenax.cogs.economy",
-    "swenax.cogs.games",
+    "swenax.cogs.giveaway",
     "swenax.cogs.ai",
     "swenax.cogs.community",
 )
