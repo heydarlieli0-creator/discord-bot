@@ -3,6 +3,8 @@ name: Swenaxin modular audit
 on:
   push:
     branches: ["main"]
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
 
 jobs:
@@ -25,7 +27,7 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/discordbot
       DB_SSLMODE: disable
       DISCORD_TOKEN: audit-placeholder-token
-      GROQ_API_KEY: audit-placeholder-groq-key
+      GEMINI_API_KEY: audit-placeholder-gemini-key
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,31 +38,37 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
       - name: Compile all Python modules
-        run: python -m compileall -q main.py swenax
+        run: python -m compileall -q main.py swenax tests
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
       - name: Import all extensions and inspect commands
         run: |
           python - <<'PY'
           import asyncio
           from swenax.config import Settings
-          from swenax.bot import SwenaxBot
+          from swenax.bot import EXTENSIONS, SwenaxBot
 
           async def audit():
               settings = Settings.from_env()
               bot = SwenaxBot(settings)
-              for extension in (
-                  "swenax.cogs.core", "swenax.cogs.progression",
-                  "swenax.cogs.voice", "swenax.cogs.economy",
-                  "swenax.cogs.games", "swenax.cogs.ai",
-                  "swenax.cogs.community",
-              ):
+              for extension in EXTENSIONS:
                   await bot.load_extension(extension)
               commands = bot.tree.get_commands()
               names = [command.name for command in commands]
               assert len(names) == len(set(names)), f"Duplicate command names: {names}"
-              assert {"ping", "sunucu", "avatar", "seviye", "sıralama",
-                      "ses", "sesıralama", "bakiye", "gunluk", "gonder",
-                      "parasıralama", "yazitura", "tas_kagit_makas",
-                      "sayi_tahmin", "anket", "ask"}.issubset(set(names))
+              expected = {
+                  "help", "ping", "sunucu", "avatar",
+                  "seviye", "siralama", "ses", "sesıralama",
+                  "anket", "cekilis", "cekilisbitir", "cekilisler",
+                  "ask",
+              }
+              removed = {
+                  "bakiye", "gunluk", "gonder", "parasıralama",
+                  "yazitura", "tas_kagit_makas", "sayi_tahmin",
+              }
+              assert not (expected - set(names)), f"Missing commands: {sorted(expected - set(names))}"
+              assert not (removed & set(names)), f"Removed commands still present: {sorted(removed & set(names))}"
+              assert len(commands) <= 100, f"Too many global slash commands: {len(commands)}"
               print(f"Imported {len(commands)} application commands.")
               print("Commands:", ", ".join(sorted(names)))
               await bot.close()
@@ -72,15 +80,31 @@ jobs:
           python - <<'PY'
           from swenax.config import Settings
           from swenax.database import Database
+
           settings = Settings.from_env()
-          db = Database(settings.database_url, settings.db_min_conn,
-                        settings.db_max_conn, settings.db_sslmode)
+          db = Database(
+              settings.database_url,
+              settings.db_min_conn,
+              settings.db_max_conn,
+              settings.db_sslmode,
+          )
           db.open()
           assert db.health()
           with db.cursor() as cur:
-              cur.execute("SELECT to_regclass('public.swenax_members'), to_regclass('public.swenax_voice_totals'), to_regclass('public.swenax_wallets')")
+              cur.execute(
+                  """
+                  SELECT
+                      to_regclass('public.swenax_members') AS members,
+                      to_regclass('public.swenax_voice_totals') AS voice_totals,
+                      to_regclass('public.swenax_giveaways') AS giveaways,
+                      to_regclass('public.swenax_giveaway_entries') AS giveaway_entries,
+                      to_regclass('public.swenax_members_rank_idx') AS members_idx,
+                      to_regclass('public.swenax_voice_totals_rank_idx') AS voice_idx,
+                      to_regclass('public.swenax_giveaways_active_idx') AS giveaways_idx
+                  """
+              )
               row = cur.fetchone()
               assert all(row.values()), row
           db.close()
-          print("PostgreSQL migrations and health check passed.")
+          print("PostgreSQL migrations, indexes, and health check passed.")
           PY
