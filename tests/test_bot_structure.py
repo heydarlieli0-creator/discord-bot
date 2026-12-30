@@ -27,6 +27,7 @@ class ConfigTests(unittest.TestCase):
             settings.validate()
             self.assertEqual(settings.discord_token, "test-token")
             self.assertEqual(settings.gemini_model, "gemini-3.5-flash-lite")
+            self.assertEqual(settings.level_channel_id, 1533423499505307698)
             self.assertEqual(settings.port, 8080)
             self.assertTrue(settings.sync_commands)
             self.assertIsNone(settings.sync_guild_id)

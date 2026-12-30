@@ -31,6 +31,9 @@ def _parse_optional_int(name: str) -> int | None:
     return int(raw)
 
 
+DEFAULT_LEVEL_CHANNEL_ID = 1533423499505307698
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     discord_token: str
@@ -52,6 +55,9 @@ class Settings:
         db_url = os.getenv("DATABASE_URL", "").strip()
         gemini_key = "".join((os.getenv("GEMINI_API_KEY") or "").split()) or None
         gemini_model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+        level_channel_id = _parse_optional_int("SEVIYE_KANAL_ID")
+        if level_channel_id is None:
+            level_channel_id = DEFAULT_LEVEL_CHANNEL_ID
         db_min = max(1, _parse_int("DB_MIN_CONN", 1))
         db_max = max(2, _parse_int("DB_MAX_CONN", 8))
 
@@ -62,7 +68,7 @@ class Settings:
             gemini_model=gemini_model,
             port=_parse_int("PORT", 8080),
             disable_web_server=_parse_bool("DISABLE_WEB_SERVER", False),
-            level_channel_id=_parse_optional_int("SEVIYE_KANAL_ID"),
+            level_channel_id=level_channel_id,
             db_min_conn=db_min,
             db_max_conn=db_max,
             db_sslmode=(os.getenv("DB_SSLMODE") or "require").strip() or "require",

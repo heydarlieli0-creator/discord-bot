@@ -63,10 +63,20 @@ class Progression(commands.Cog):
         target = msg.channel
         channel_id = self.bot.settings.level_channel_id
         if channel_id is not None and msg.guild is not None:
-            configured = msg.guild.get_channel(channel_id)
+            configured = msg.guild.get_channel_or_thread(channel_id)
+            if configured is None:
+                try:
+                    configured = await self.bot.fetch_channel(channel_id)
+                except discord.HTTPException:
+                    log.warning("Could not fetch configured level-up channel %s", channel_id)
+                    return
+            configured_guild = getattr(configured, "guild", None)
+            if configured_guild is not None and configured_guild.id != msg.guild.id:
+                return
             if isinstance(configured, discord.abc.Messageable):
                 target = configured
             else:
+                log.warning("Configured level-up channel %s is not messageable", channel_id)
                 return
         try:
             await target.send(
