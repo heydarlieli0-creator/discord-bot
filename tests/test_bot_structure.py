@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from swenax.bot import EXTENSIONS, SwenaxBot
+from swenax.cogs.ai import format_gemini_error
 from swenax.cogs.giveaway import format_duration
 from swenax.cogs.progression import xp_for_level
 from swenax.config import Settings
@@ -25,7 +26,7 @@ class ConfigTests(unittest.TestCase):
             settings = Settings.from_env()
             settings.validate()
             self.assertEqual(settings.discord_token, "test-token")
-            self.assertEqual(settings.gemini_model, "gemini-2.5-flash")
+            self.assertEqual(settings.gemini_model, "gemini-3.5-flash-lite")
             self.assertEqual(settings.port, 8080)
             self.assertTrue(settings.sync_commands)
             self.assertIsNone(settings.sync_guild_id)
@@ -74,6 +75,16 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(format_duration(0), "0 dakika")
         self.assertEqual(format_duration(3600), "1 saat")
         self.assertEqual(format_duration(90060), "1 gün 1 saat 1 dakika")
+
+    def test_gemini_error_formatting(self) -> None:
+        from google.genai import errors as genai_errors
+
+        err_404 = genai_errors.APIError(404, {"error": {"code": 404, "message": "not found", "status": "NOT_FOUND"}})
+        self.assertIn("404 NOT_FOUND", format_gemini_error(err_404, "gemini-2.5-flash"))
+        err_403 = genai_errors.APIError(403, {"error": {"code": 403, "message": "denied", "status": "PERMISSION_DENIED"}})
+        self.assertIn("403 PERMISSION_DENIED", format_gemini_error(err_403, "gemini-3.5-flash-lite"))
+        err_429 = genai_errors.APIError(429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+        self.assertIn("429 RESOURCE_EXHAUSTED", format_gemini_error(err_429, "gemini-3.5-flash-lite"))
 
 
 class ArchitectureAndCommandTests(unittest.TestCase):

@@ -38,7 +38,7 @@ Tüm değişkenler [.env.example](.env.example) dosyasında listelenmiştir.
 - `Discord_Token` (veya `DISCORD_TOKEN`) — **Zorunlu**
 - `DATABASE_URL` — **Zorunlu** (PostgreSQL / Aiven)
 - `GEMINI_API_KEY` — `/ask` komutu için
-- `GEMINI_MODEL` — Varsayılan: `gemini-2.5-flash`
+- `GEMINI_MODEL` — Varsayılan: `gemini-3.5-flash-lite`
 - `SEVIYE_KANAL_ID` — Seviye atlama mesajlarının gönderileceği kanal (opsiyonel)
 - `SYNC_COMMANDS` — Varsayılan: `true` (sık restartlarda 429 önlemek için `false` yapılabilir)
 - `SYNC_GUILD_ID` — Sadece tek sunucuya hızlı sync yapmak için (opsiyonel)
