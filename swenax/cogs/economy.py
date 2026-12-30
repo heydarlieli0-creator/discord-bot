@@ -1,7 +1,6 @@
 """Economy system: balances, daily rewards, transfers and rankings."""
 from __future__ import annotations
 import asyncio
-from datetime import timedelta
 import discord
 from discord import app_commands
 from discord.ext import commands

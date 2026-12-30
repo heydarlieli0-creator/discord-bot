@@ -32,7 +32,11 @@ class AI(commands.Cog):
                     max_output_tokens=4096,
                 ),
             )
-            answer = response.text or "Gemini boş yanıt döndürdü. Lütfen tekrar dene."
+            try:
+                raw_text = response.text
+            except ValueError:
+                raw_text = None
+            answer = raw_text or "Gemini boş yanıt döndürdü. Lütfen tekrar dene."
             chunks = [answer[i:i + 1900] for i in range(0, len(answer), 1900)] or ["Yanıt üretilemedi."]
             await it.followup.send(chunks[0])
             for chunk in chunks[1:]:
